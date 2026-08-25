@@ -11,6 +11,10 @@ type Plugin interface {
 	Close(context.Context) error
 }
 
+type IntentProvider interface {
+	RequiredIntents() uint64
+}
+
 type PluginContext struct {
 	Events        EventRegistrar
 	Messages      MessageService
@@ -18,4 +22,5 @@ type PluginContext struct {
 	JoinApprovals JoinApprovalService
 	Storage       Storage
 	Logger        *slog.Logger
+	Config        map[string]any
 }

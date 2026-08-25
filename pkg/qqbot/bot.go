@@ -109,8 +109,18 @@ func (b *Bot) Run(ctx context.Context) error {
 	b.dispatch = dispatch.New(ctx, b.cfg.Queue.Capacity, func(item dispatch.Item) { b.handleEvent(item.Value.(Event)) })
 
 	registrar := &registrar{bot: b}
+	storage := NewMemoryStorage()
+	intents := b.cfg.Intents
 	for _, plugin := range b.plugins {
-		if err := plugin.Setup(PluginContext{Events: registrar, Messages: b.services, Groups: b.services, JoinApprovals: b.services, Storage: NewMemoryStorage(), Logger: b.logger}); err != nil {
+		pluginConfig, enabled := b.pluginConfig(plugin.Name())
+		if !enabled {
+			b.logger.Info("plugin disabled", "plugin", plugin.Name())
+			continue
+		}
+		if provider, ok := plugin.(IntentProvider); ok {
+			intents |= provider.RequiredIntents()
+		}
+		if err := plugin.Setup(PluginContext{Events: registrar, Messages: b.services, Groups: b.services, JoinApprovals: b.services, Storage: storage, Logger: b.logger, Config: pluginConfig}); err != nil {
 			b.logger.Error("plugin setup failed", "plugin", plugin.Name(), "error", err)
 		}
 	}
@@ -127,7 +137,7 @@ func (b *Bot) Run(ctx context.Context) error {
 		}
 		gatewayURL = response.URL
 	}
-	b.gateway = gateway.New(gateway.Config{URL: gatewayURL, TokenSource: tokenManager.Token, Intents: b.cfg.Intents, MinBackoff: b.cfg.Reconnect.MinDelay.Duration(), MaxBackoff: b.cfg.Reconnect.MaxDelay.Duration()}, b.handlePayload, b.logger)
+	b.gateway = gateway.New(gateway.Config{URL: gatewayURL, TokenSource: tokenManager.Token, Intents: intents, MinBackoff: b.cfg.Reconnect.MinDelay.Duration(), MaxBackoff: b.cfg.Reconnect.MaxDelay.Duration()}, b.handlePayload, b.logger)
 	b.setHealth(func(h *Health) { h.Connected = true })
 	err := b.gateway.Run(ctx)
 	b.setHealth(func(h *Health) { h.Connected = false; h.Ready = false })
@@ -148,6 +158,18 @@ func (b *Bot) shutdownPlugins() {
 			b.logger.Error("plugin close failed", "plugin", plugins[i].Name(), "error", err)
 		}
 	}
+}
+
+func (b *Bot) pluginConfig(name string) (map[string]any, bool) {
+	for _, setting := range b.cfg.Plugins {
+		if setting.Name == name {
+			if setting.Config == nil {
+				setting.Config = map[string]any{}
+			}
+			return setting.Config, setting.Enabled
+		}
+	}
+	return map[string]any{}, true
 }
 
 type registrar struct{ bot *Bot }
