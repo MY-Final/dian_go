@@ -2,8 +2,10 @@ package votemute
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"dian_go/pkg/qqbot"
 )
@@ -15,13 +17,28 @@ type Plugin struct {
 	votes    map[string]*vote
 	messages qqbot.MessageService
 	groups   qqbot.GroupService
+	repo     VoteRepository
 	asyncWG  sync.WaitGroup
 }
 
 func New() *Plugin {
+	return NewWithDataDir("data")
+}
+
+// NewWithDataDir creates a plugin backed by dataDir/votemute/votes.json.
+func NewWithDataDir(dataDir string) *Plugin {
+	return NewWithRepository(newJSONVoteRepository(dataDir))
+}
+
+// NewWithRepository creates a plugin with a replaceable vote repository.
+func NewWithRepository(repository VoteRepository) *Plugin {
+	if repository == nil {
+		repository = newJSONVoteRepository("data")
+	}
 	return &Plugin{
 		config: defaultConfig(),
 		votes:  make(map[string]*vote),
+		repo:   repository,
 	}
 }
 
@@ -30,14 +47,38 @@ func (p *Plugin) Name() string { return "votemute" }
 func (p *Plugin) RequiredIntents() uint64 { return qqbot.IntentInteraction }
 
 func (p *Plugin) Setup(ctx qqbot.PluginContext) error {
+	config := loadConfig(ctx.Config)
+	state, err := p.repo.Load(context.Background())
+	if err != nil {
+		return fmt.Errorf("load votemute state: %w", err)
+	}
+	loaded := make(map[string]*vote, len(state.Votes))
+	sequence := state.Sequence
+	changed := false
+	now := time.Now()
+	for _, record := range state.Votes {
+		current := storedVote(record)
+		if now.After(current.deadline) {
+			changed = true
+			continue
+		}
+		loaded[voteKey(current.groupID, string(current.targetID))] = current
+		if value := parseSequence(current.id); value > sequence {
+			sequence = value
+		}
+	}
 	p.mu.Lock()
-	p.config = loadConfig(ctx.Config)
+	p.config = config
 	p.messages = ctx.Messages
 	p.groups = ctx.Groups
-	if p.votes == nil {
-		p.votes = make(map[string]*vote)
-	}
+	p.votes = loaded
+	p.sequence = sequence
 	p.mu.Unlock()
+	if changed {
+		if err := p.saveState(context.Background()); err != nil {
+			return fmt.Errorf("clean expired votemute state: %w", err)
+		}
+	}
 
 	ctx.Events.OnMessage(p.handleCommand)
 	ctx.Events.On(qqbot.EventInteraction, p.handleInteraction)
@@ -71,6 +112,24 @@ func (p *Plugin) runAsync(eventContext *qqbot.Context, work func(context.Context
 
 func (p *Plugin) waitAsync() {
 	p.asyncWG.Wait()
+}
+
+func (p *Plugin) saveState(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.repo.Save(ctx, p.stateLocked())
+}
+
+func (p *Plugin) saveStateLocked(ctx context.Context) error {
+	return p.repo.Save(ctx, p.stateLocked())
+}
+
+func (p *Plugin) stateLocked() VoteState {
+	state := VoteState{Sequence: p.sequence, Votes: make([]VoteRecord, 0, len(p.votes))}
+	for _, current := range p.votes {
+		state.Votes = append(state.Votes, voteRecord(current))
+	}
+	return state
 }
 
 func (p *Plugin) nextID() string {

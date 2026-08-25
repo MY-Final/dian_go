@@ -27,4 +27,6 @@ plugins:
       mute_duration: 10m
 ```
 
-禁言状态由 `GroupService.GetMuteStatus` 实时读取，投票状态首期保存在内存中。机器人必须具备群管理员权限，相关 API 失败会反馈到群消息并保留可重试的投票状态。
+禁言状态由 `GroupService.GetMuteStatus` 实时读取。进行中的投票默认保存到 `data/votemute/votes.json`，启动时会自动恢复未过期投票，过期投票会被清理。JSON 文件通过临时文件替换写入，运行时 `data/` 不应提交到 Git。
+
+插件通过 `VoteRepository` 隔离持久化实现，后续迁移 SQLite 或其他数据库时可以替换仓库，不需要改动投票规则和事件处理。机器人必须具备群管理员权限，相关 API 失败会反馈到群消息并保留可重试的投票状态。

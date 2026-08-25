@@ -80,12 +80,22 @@ func (p *Plugin) startVote(ctx context.Context, eventContext *qqbot.Context, mes
 	groupID := qqbot.GroupID(message.Conversation.ID)
 	key := voteKey(groupID, target.MemberOpenID)
 	p.mu.Lock()
-	if existing := p.votes[key]; existing != nil && time.Now().Before(existing.deadline) {
+	previous := p.votes[key]
+	if existing := previous; existing != nil && time.Now().Before(existing.deadline) {
 		p.mu.Unlock()
 		return p.replyText(ctx, eventContext, "这个成员已经有进行中的投票，请直接点击已有投票按钮。")
 	}
 	current := &vote{id: p.nextID(), groupID: groupID, targetID: qqbot.MemberID(target.MemberOpenID), targetName: displayName(target), deadline: time.Now().Add(config.VoteWindow), duration: duration, voters: map[string]bool{voterID: true}}
 	p.votes[key] = current
+	if err := p.saveStateLocked(ctx); err != nil {
+		if previous == nil {
+			delete(p.votes, key)
+		} else {
+			p.votes[key] = previous
+		}
+		p.mu.Unlock()
+		return p.replyText(ctx, eventContext, "投票状态保存失败，投票未创建，请稍后重试。")
+	}
 	p.mu.Unlock()
 	return p.replyMessage(ctx, eventContext, p.voteMessage(current, config.Threshold))
 }

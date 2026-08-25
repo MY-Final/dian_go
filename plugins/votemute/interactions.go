@@ -68,13 +68,27 @@ func (p *Plugin) handleCancelAction(ctx context.Context, eventContext *qqbot.Con
 		p.mu.Unlock()
 		return eventContext.Respond(ctx, qqbot.InteractionDuplicate)
 	}
+	previous := cloneVote(current)
 	delete(p.votes, key)
 	p.mu.Unlock()
 	if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
+		p.mu.Lock()
+		if _, exists := p.votes[key]; !exists {
+			p.votes[key] = previous
+		}
+		p.mu.Unlock()
 		return err
 	}
 	groupID := qqbot.GroupID(interaction.GroupID)
 	p.runAsync(eventContext, func(workContext context.Context) error {
+		if err := p.saveState(workContext); err != nil {
+			p.mu.Lock()
+			if _, exists := p.votes[key]; !exists {
+				p.votes[key] = previous
+			}
+			p.mu.Unlock()
+			return p.sendStatus(workContext, groupID, "投票状态保存失败，取消操作未完成。")
+		}
 		return p.sendStatus(workContext, groupID, "已取消这项禁言投票。")
 	})
 	return nil

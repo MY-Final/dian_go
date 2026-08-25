@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -68,13 +69,40 @@ type testInteractions struct {
 	codes []qqbot.InteractionResponseCode
 }
 
+type testVoteRepository struct {
+	mu    sync.Mutex
+	state VoteState
+}
+
+func (r *testVoteRepository) Load(context.Context) (VoteState, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return cloneVoteState(r.state), nil
+}
+
+func (r *testVoteRepository) Save(_ context.Context, state VoteState) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.state = cloneVoteState(state)
+	return nil
+}
+
+func cloneVoteState(state VoteState) VoteState {
+	copy := VoteState{Sequence: state.Sequence, Votes: make([]VoteRecord, 0, len(state.Votes))}
+	for _, record := range state.Votes {
+		record.Voters = cloneVotes(record.Voters)
+		copy.Votes = append(copy.Votes, record)
+	}
+	return copy
+}
+
 func (i *testInteractions) Respond(_ context.Context, _ qqbot.InteractionEvent, code qqbot.InteractionResponseCode) error {
 	i.codes = append(i.codes, code)
 	return nil
 }
 
 func newTestPlugin() (*Plugin, *testRegistrar, *testMessages, *testGroups) {
-	plugin := New()
+	plugin := NewWithRepository(&testVoteRepository{})
 	registrar := &testRegistrar{}
 	messages := &testMessages{}
 	groups := &testGroups{}

@@ -30,6 +30,7 @@ func (p *Plugin) handleVoteAction(ctx context.Context, eventContext *qqbot.Conte
 		p.mu.Unlock()
 		return eventContext.Respond(ctx, qqbot.InteractionDuplicate)
 	}
+	previous := cloneVote(current)
 	choice := args[1] == "yes"
 	if old, exists := current.voters[voterID]; exists && old == choice {
 		p.mu.Unlock()
@@ -49,24 +50,71 @@ func (p *Plugin) handleVoteAction(ctx context.Context, eventContext *qqbot.Conte
 		return err
 	}
 	p.runAsync(eventContext, func(workContext context.Context) error {
-		return p.applyVoteResult(workContext, key, snapshot, completed, config)
+		return p.applyVoteResult(workContext, key, snapshot, previous, completed, config)
 	})
 	return nil
 }
 
-func (p *Plugin) applyVoteResult(ctx context.Context, key string, snapshot vote, completed bool, config Config) error {
+func (p *Plugin) applyVoteResult(ctx context.Context, key string, snapshot vote, previous *vote, completed bool, config Config) error {
+	if err := p.saveState(ctx); err != nil {
+		p.restoreVoteAfterSaveFailure(key, &snapshot, previous, completed)
+		return p.sendStatus(ctx, snapshot.groupID, "投票状态保存失败，操作未完成，请稍后重试。")
+	}
 	if completed {
 		if err := p.groups.Mute(ctx, snapshot.groupID, snapshot.targetID, time.Now().Add(snapshot.duration)); err != nil {
 			p.mu.Lock()
 			if _, exists := p.votes[key]; !exists {
 				p.votes[key] = &snapshot
 			}
+			stateErr := p.saveStateLocked(ctx)
 			p.mu.Unlock()
+			if stateErr != nil {
+				return fmt.Errorf("restore failed mute vote: %w", stateErr)
+			}
 			return p.sendStatus(ctx, snapshot.groupID, fmt.Sprintf("禁言投票已达到 %d 票，但执行禁言失败：%v", config.Threshold, err))
 		}
 		return p.sendMuteSuccess(ctx, snapshot)
 	}
 	return p.sendGroup(ctx, snapshot.groupID, p.voteMessage(&snapshot, config.Threshold))
+}
+
+func (p *Plugin) restoreVoteAfterSaveFailure(key string, expected, previous *vote, completed bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if completed {
+		if _, exists := p.votes[key]; !exists && previous != nil {
+			p.votes[key] = previous
+		}
+		return
+	}
+	current := p.votes[key]
+	if current != nil && sameVoteState(current, expected) {
+		p.votes[key] = previous
+	}
+}
+
+func sameVoteState(left, right *vote) bool {
+	if left == nil || right == nil || left.id != right.id || left.groupID != right.groupID || left.targetID != right.targetID || left.deadline != right.deadline || left.duration != right.duration {
+		return false
+	}
+	if len(left.voters) != len(right.voters) {
+		return false
+	}
+	for id, value := range left.voters {
+		if right.voters[id] != value {
+			return false
+		}
+	}
+	return true
+}
+
+func cloneVote(current *vote) *vote {
+	if current == nil {
+		return nil
+	}
+	copy := *current
+	copy.voters = cloneVotes(current.voters)
+	return &copy
 }
 
 func (p *Plugin) findVoteLocked(groupID, voteID string) (string, *vote) {
