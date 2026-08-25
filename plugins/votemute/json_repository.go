@@ -15,7 +15,7 @@ import (
 	"dian_go/pkg/qqbot"
 )
 
-const voteStateVersion = 1
+const voteStateVersion = 2
 
 type jsonVoteRepository struct {
 	mu   sync.Mutex
@@ -29,13 +29,19 @@ type jsonVoteState struct {
 }
 
 type jsonVoteRecord struct {
-	ID           string          `json:"id"`
-	GroupID      string          `json:"group_id"`
-	TargetID     string          `json:"target_id"`
-	TargetName   string          `json:"target_name"`
-	Deadline     time.Time       `json:"deadline"`
-	DurationText string          `json:"duration"`
-	Voters       map[string]bool `json:"voters"`
+	ID           string                `json:"id"`
+	GroupID      string                `json:"group_id"`
+	TargetID     string                `json:"target_id"`
+	TargetName   string                `json:"target_name"`
+	InitiatorID  string                `json:"initiator_id"`
+	CreatedAt    time.Time             `json:"created_at"`
+	Deadline     time.Time             `json:"deadline"`
+	DurationText string                `json:"duration"`
+	Status       VoteStatus            `json:"status"`
+	LastError    string                `json:"last_error,omitempty"`
+	MuteApplied  bool                  `json:"mute_applied,omitempty"`
+	Voters       map[string]VoteChoice `json:"voters"`
+	Participants map[string]bool       `json:"participants,omitempty"`
 }
 
 func newJSONVoteRepository(dataDir string) VoteRepository {
@@ -136,13 +142,19 @@ func (r *jsonVoteRepository) Save(ctx context.Context, state VoteState) error {
 }
 
 func encodeVoteRecord(record VoteRecord) (jsonVoteRecord, error) {
-	if record.ID == "" || record.GroupID == "" || record.TargetID == "" || record.Deadline.IsZero() {
+	if record.ID == "" || record.GroupID == "" || record.TargetID == "" || record.InitiatorID == "" || record.CreatedAt.IsZero() || record.Deadline.IsZero() {
 		return jsonVoteRecord{}, errors.New("vote record is missing required fields")
 	}
 	if record.Duration <= 0 {
 		return jsonVoteRecord{}, fmt.Errorf("vote %s has invalid duration", record.ID)
 	}
-	return jsonVoteRecord{ID: record.ID, GroupID: record.GroupID, TargetID: record.TargetID, TargetName: record.TargetName, Deadline: record.Deadline, DurationText: record.Duration.String(), Voters: cloneVotes(record.Voters)}, nil
+	if record.Status != VoteStatusActive && record.Status != VoteStatusSettling {
+		return jsonVoteRecord{}, fmt.Errorf("vote %s has invalid status %q", record.ID, record.Status)
+	}
+	if err := validateVoteChoices(record.Voters); err != nil {
+		return jsonVoteRecord{}, fmt.Errorf("vote %s has invalid choices: %w", record.ID, err)
+	}
+	return jsonVoteRecord{ID: record.ID, GroupID: record.GroupID, TargetID: record.TargetID, TargetName: record.TargetName, InitiatorID: record.InitiatorID, CreatedAt: record.CreatedAt, Deadline: record.Deadline, DurationText: record.Duration.String(), Status: record.Status, LastError: record.LastError, MuteApplied: record.MuteApplied, Voters: cloneVotes(record.Voters), Participants: cloneParticipants(record.Participants)}, nil
 }
 
 func decodeVoteRecord(record jsonVoteRecord) (VoteRecord, error) {
@@ -150,10 +162,28 @@ func decodeVoteRecord(record jsonVoteRecord) (VoteRecord, error) {
 	if err != nil {
 		return VoteRecord{}, fmt.Errorf("vote %s has invalid duration %q", record.ID, record.DurationText)
 	}
-	if record.ID == "" || record.GroupID == "" || record.TargetID == "" || record.Deadline.IsZero() || duration <= 0 {
+	if record.ID == "" || record.GroupID == "" || record.TargetID == "" || record.InitiatorID == "" || record.CreatedAt.IsZero() || record.Deadline.IsZero() || duration <= 0 {
 		return VoteRecord{}, errors.New("vote record is missing required fields")
 	}
-	return VoteRecord{ID: record.ID, GroupID: record.GroupID, TargetID: record.TargetID, TargetName: record.TargetName, Deadline: record.Deadline, Duration: duration, Voters: cloneVotes(record.Voters)}, nil
+	if record.Status != VoteStatusActive && record.Status != VoteStatusSettling {
+		return VoteRecord{}, fmt.Errorf("vote %s has invalid status %q", record.ID, record.Status)
+	}
+	if err := validateVoteChoices(record.Voters); err != nil {
+		return VoteRecord{}, fmt.Errorf("vote %s has invalid choices: %w", record.ID, err)
+	}
+	return VoteRecord{ID: record.ID, GroupID: record.GroupID, TargetID: record.TargetID, TargetName: record.TargetName, InitiatorID: record.InitiatorID, CreatedAt: record.CreatedAt, Deadline: record.Deadline, Duration: duration, Status: record.Status, LastError: record.LastError, MuteApplied: record.MuteApplied, Voters: cloneVotes(record.Voters), Participants: cloneParticipants(record.Participants)}, nil
+}
+
+func validateVoteChoices(voters map[string]VoteChoice) error {
+	for memberID, choice := range voters {
+		if memberID == "" {
+			return errors.New("choice has empty member ID")
+		}
+		if choice != VoteChoiceYes && choice != VoteChoiceNo {
+			return fmt.Errorf("member %s has unsupported choice %q", memberID, choice)
+		}
+	}
+	return nil
 }
 
 func contextError(ctx context.Context) error {
@@ -169,11 +199,11 @@ func contextError(ctx context.Context) error {
 }
 
 func voteRecord(current *vote) VoteRecord {
-	return VoteRecord{ID: current.id, GroupID: string(current.groupID), TargetID: string(current.targetID), TargetName: current.targetName, Deadline: current.deadline, Duration: current.duration, Voters: cloneVotes(current.voters)}
+	return VoteRecord{ID: current.id, GroupID: string(current.groupID), TargetID: string(current.targetID), TargetName: current.targetName, InitiatorID: current.initiatorID, CreatedAt: current.createdAt, Deadline: current.deadline, Duration: current.duration, Status: current.status, LastError: current.lastError, MuteApplied: current.muteApplied, Voters: cloneVotes(current.voters), Participants: cloneParticipants(current.participants)}
 }
 
 func storedVote(record VoteRecord) *vote {
-	return &vote{id: record.ID, groupID: qqbot.GroupID(record.GroupID), targetID: qqbot.MemberID(record.TargetID), targetName: record.TargetName, deadline: record.Deadline, duration: record.Duration, voters: cloneVotes(record.Voters)}
+	return &vote{id: record.ID, groupID: qqbot.GroupID(record.GroupID), targetID: qqbot.MemberID(record.TargetID), targetName: record.TargetName, initiatorID: record.InitiatorID, createdAt: record.CreatedAt, deadline: record.Deadline, duration: record.Duration, status: record.Status, lastError: record.LastError, muteApplied: record.MuteApplied, voters: cloneVotes(record.Voters), participants: cloneParticipants(record.Participants)}
 }
 
 func parseSequence(id string) uint64 {

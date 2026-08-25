@@ -91,6 +91,7 @@ func cloneVoteState(state VoteState) VoteState {
 	copy := VoteState{Sequence: state.Sequence, Votes: make([]VoteRecord, 0, len(state.Votes))}
 	for _, record := range state.Votes {
 		record.Voters = cloneVotes(record.Voters)
+		record.Participants = cloneParticipants(record.Participants)
 		copy.Votes = append(copy.Votes, record)
 	}
 	return copy
@@ -139,12 +140,25 @@ func TestVoteMuteNeedsThreeUniqueYesVotesAndMutesOnce(t *testing.T) {
 	}
 	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
 	handler := registrar.handlers[qqbot.EventInteraction]
-	for _, member := range []string{"voter-2", "voter-3"} {
+	for _, member := range []string{"voter-1", "voter-2", "voter-3"} {
 		ctx := &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: member, ButtonData: data}, Interactions: &testInteractions{}}
 		if err := handler(context.Background(), ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
+	plugin.waitAsync()
+	if len(messages.sends) != 0 {
+		t.Fatalf("successful votes must be silent, sends = %#v", messages.sends)
+	}
+	if len(groups.mutes) != 0 {
+		t.Fatalf("vote should not settle before deadline: %#v", groups.mutes)
+	}
+	plugin.mu.Lock()
+	for _, current := range plugin.votes {
+		current.deadline = time.Now().Add(-time.Second)
+	}
+	plugin.mu.Unlock()
+	plugin.claimExpiredVotes()
 	plugin.waitAsync()
 	if len(groups.mutes) != 1 || groups.mutes[0].memberID != "target" {
 		t.Fatalf("mutes = %#v", groups.mutes)
@@ -221,22 +235,155 @@ func TestVoteMuteRejectsProtectedTargetsAndDuplicateVotes(t *testing.T) {
 	plugin.waitAsync()
 }
 
+func TestVoteMuteRejectsDuplicateTargetVote(t *testing.T) {
+	_, registrar, messages, _ := newTestPlugin()
+	invokeCommand(t, registrar, messages, "member", false)
+	invokeCommand(t, registrar, messages, "member", false)
+	if len(messages.replies) != 2 || messages.replies[1].Keyboard != nil || !strings.Contains(messages.replies[1].Text, "已经有进行中的投票") {
+		t.Fatalf("duplicate target response = %#v", messages.replies)
+	}
+}
+
 func TestVoteMuteReportsMuteFailure(t *testing.T) {
 	plugin, registrar, messages, groups := newTestPlugin()
 	groups.muteErr = errors.New("permission denied")
 	invokeCommand(t, registrar, messages, "member", false)
 	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
-	for _, member := range []string{"voter-2", "voter-3"} {
+	for _, member := range []string{"voter-1", "voter-2", "voter-3"} {
 		if err := registrar.handlers[qqbot.EventInteraction](context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: member, ButtonData: data}, Interactions: &testInteractions{}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	plugin.waitAsync()
+	plugin.mu.Lock()
+	for _, current := range plugin.votes {
+		current.deadline = time.Now().Add(-time.Second)
+	}
+	plugin.mu.Unlock()
+	plugin.claimExpiredVotes()
+	plugin.waitAsync()
 	if len(groups.mutes) != 1 {
 		t.Fatalf("mutes = %#v", groups.mutes)
 	}
-	if len(plugin.votes) != 1 {
-		t.Fatalf("failed mute should keep vote for retry, votes = %#v", plugin.votes)
+	if len(plugin.votes) != 1 || plugin.votes["group\x00target"].status != VoteStatusSettling {
+		t.Fatalf("failed mute should keep settling vote for retry, votes = %#v", plugin.votes)
+	}
+	groups.muteErr = nil
+	var retryData string
+	for _, message := range messages.sends {
+		if message.Keyboard == nil {
+			continue
+		}
+		for _, row := range message.Keyboard.Content.Rows {
+			for _, button := range row.Buttons {
+				if strings.HasPrefix(button.Action.Data, "votemute:v1:retry:") {
+					retryData = button.Action.Data
+				}
+			}
+		}
+	}
+	if retryData == "" {
+		t.Fatal("settlement failure did not expose retry action")
+	}
+	if err := registrar.handlers[qqbot.EventInteraction](context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "admin", ButtonData: retryData}, Interactions: &testInteractions{}}); err != nil {
+		t.Fatal(err)
+	}
+	plugin.waitAsync()
+	if len(groups.mutes) != 2 || len(plugin.votes) != 0 {
+		t.Fatalf("retry did not finish settlement: mutes=%#v votes=%#v", groups.mutes, plugin.votes)
+	}
+}
+
+func TestVoteChoiceSwitchAbstainAndTargetProtection(t *testing.T) {
+	plugin, registrar, messages, groups := newTestPlugin()
+	invokeCommand(t, registrar, messages, "member", false)
+	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
+	handler := registrar.handlers[qqbot.EventInteraction]
+	vote := func(member, choice string, response *testInteractions) {
+		t.Helper()
+		if err := handler(context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: member, ButtonData: strings.Replace(data, ":yes", ":"+choice, 1)}, Interactions: response}); err != nil {
+			t.Fatal(err)
+		}
+		plugin.waitAsync()
+	}
+	vote("voter-2", "yes", &testInteractions{})
+	vote("voter-2", "no", &testInteractions{})
+	plugin.mu.Lock()
+	current := plugin.votes["group\x00target"]
+	if current == nil || current.voters["voter-2"] != VoteChoiceNo || netApproval(current.voters) != -1 {
+		plugin.mu.Unlock()
+		t.Fatalf("switch did not replace vote: %#v", current)
+	}
+	plugin.mu.Unlock()
+	vote("voter-2", "abstain", &testInteractions{})
+	plugin.mu.Lock()
+	current = plugin.votes["group\x00target"]
+	_, exists := current.voters["voter-2"]
+	plugin.mu.Unlock()
+	if exists {
+		t.Fatal("abstain did not remove the member vote")
+	}
+	responses := &testInteractions{}
+	if err := handler(context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "target", ButtonData: data}, Interactions: responses}); err != nil {
+		t.Fatal(err)
+	}
+	if len(responses.codes) != 1 || responses.codes[0] != qqbot.InteractionForbidden {
+		t.Fatalf("target vote response = %#v", responses.codes)
+	}
+}
+
+func TestVoteChoiceInitialAbstainIsNoop(t *testing.T) {
+	plugin, registrar, messages, groups := newTestPlugin()
+	invokeCommand(t, registrar, messages, "member", false)
+	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
+	responses := &testInteractions{}
+	data = strings.Replace(data, ":yes", ":abstain", 1)
+	if err := registrar.handlers[qqbot.EventInteraction](context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "voter-2", ButtonData: data}, Interactions: responses}); err != nil {
+		t.Fatal(err)
+	}
+	if len(responses.codes) != 1 || responses.codes[0] != qqbot.InteractionDuplicate {
+		t.Fatalf("initial abstain response = %#v", responses.codes)
+	}
+	plugin.mu.Lock()
+	current := plugin.votes["group\x00target"]
+	if len(current.voters) != 0 || len(current.participants) != 0 {
+		plugin.mu.Unlock()
+		t.Fatalf("initial abstain changed vote: %#v", current)
+	}
+	plugin.mu.Unlock()
+}
+
+func TestVoteNetApprovalRejectsOpposition(t *testing.T) {
+	plugin, registrar, messages, groups := newTestPlugin()
+	invokeCommand(t, registrar, messages, "member", false)
+	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
+	handler := registrar.handlers[qqbot.EventInteraction]
+	for _, member := range []string{"voter-1", "voter-2", "voter-3"} {
+		if err := handler(context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: member, ButtonData: data}, Interactions: &testInteractions{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noData := strings.Replace(data, ":yes", ":no", 1)
+	if err := handler(context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "voter-4", ButtonData: noData}, Interactions: &testInteractions{}}); err != nil {
+		t.Fatal(err)
+	}
+	plugin.waitAsync()
+	plugin.mu.Lock()
+	plugin.votes["group\x00target"].deadline = time.Now().Add(-time.Second)
+	plugin.mu.Unlock()
+	plugin.claimExpiredVotes()
+	plugin.waitAsync()
+	if len(groups.mutes) != 0 || len(plugin.votes) != 0 {
+		t.Fatalf("opposition should reject net approval: mutes=%#v votes=%#v", groups.mutes, plugin.votes)
+	}
+	foundFailure := false
+	for _, message := range messages.sends {
+		if strings.Contains(message.Text, "净赞成 2/3") {
+			foundFailure = true
+		}
+	}
+	if !foundFailure {
+		t.Fatalf("missing public rejection result: %#v", messages.sends)
 	}
 }
 

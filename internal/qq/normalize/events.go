@@ -50,6 +50,7 @@ type Member struct {
 }
 
 type Interaction struct {
+	ID         string
 	Type       int
 	Scene      string
 	ChatType   int
@@ -119,6 +120,7 @@ type RawMember struct {
 }
 
 type RawInteraction struct {
+	ID                string `json:"id"`
 	Type              int    `json:"type"`
 	Scene             string `json:"scene"`
 	ChatType          int    `json:"chat_type"`
@@ -169,7 +171,7 @@ func InteractionEvent(payload wire.Payload) (Interaction, error) {
 	if err := json.Unmarshal(payload.D, &raw); err != nil {
 		return Interaction{}, err
 	}
-	return Interaction{Type: raw.Type, Scene: raw.Scene, ChatType: raw.ChatType, GroupID: raw.GroupOpenID, MemberID: raw.GroupMemberOpenID, UserID: raw.UserOpenID, Timestamp: parseTime(raw.Timestamp), ButtonID: raw.Data.Resolved.ButtonID, ButtonData: raw.Data.Resolved.ButtonData}, nil
+	return Interaction{ID: raw.ID, Type: raw.Type, Scene: raw.Scene, ChatType: raw.ChatType, GroupID: raw.GroupOpenID, MemberID: raw.GroupMemberOpenID, UserID: raw.UserOpenID, Timestamp: parseTime(raw.Timestamp), ButtonID: raw.Data.Resolved.ButtonID, ButtonData: raw.Data.Resolved.ButtonData}, nil
 }
 
 func user(value RawUser) User {

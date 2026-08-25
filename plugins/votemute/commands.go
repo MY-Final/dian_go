@@ -64,12 +64,24 @@ func (p *Plugin) startVote(ctx context.Context, eventContext *qqbot.Context, mes
 	if target.Bot || target.MemberOpenID == "" || !isNormalMember(target.MemberRole) {
 		return p.replyText(ctx, eventContext, "投票禁言只允许针对已确认的普通成员，不能禁言管理员、群主或机器人。")
 	}
-	voterID := memberID(message.Author)
-	if voterID == "" {
+	initiatorID := memberID(message.Author)
+	if initiatorID == "" {
 		return p.replyText(ctx, eventContext, "无法识别发起人的群成员身份，投票未创建。")
 	}
-	if voterID == target.MemberOpenID {
+	if initiatorID == target.MemberOpenID {
 		return p.replyText(ctx, eventContext, "不能发起针对自己的禁言投票。")
+	}
+	if p.groups == nil {
+		return p.replyText(ctx, eventContext, "群服务未配置，投票未创建。")
+	}
+	status, err := p.groups.GetMuteStatus(ctx, qqbot.GroupID(message.Conversation.ID))
+	if err != nil {
+		return p.replyText(ctx, eventContext, "无法确认目标当前是否被禁言，投票未创建，请稍后重试。")
+	}
+	for _, member := range status.Members {
+		if member.MemberID == target.MemberOpenID {
+			return p.replyText(ctx, eventContext, "这个成员当前已经被禁言，不能重复发起投票。")
+		}
 	}
 	config := p.configSnapshot()
 	duration, err := parseDuration(message.Content, command, config.MuteDuration)
@@ -81,11 +93,17 @@ func (p *Plugin) startVote(ctx context.Context, eventContext *qqbot.Context, mes
 	key := voteKey(groupID, target.MemberOpenID)
 	p.mu.Lock()
 	previous := p.votes[key]
-	if existing := previous; existing != nil && time.Now().Before(existing.deadline) {
+	if existing := previous; existing != nil && (existing.status == VoteStatusSettling || time.Now().Before(existing.deadline)) {
 		p.mu.Unlock()
 		return p.replyText(ctx, eventContext, "这个成员已经有进行中的投票，请直接点击已有投票按钮。")
 	}
-	current := &vote{id: p.nextID(), groupID: groupID, targetID: qqbot.MemberID(target.MemberOpenID), targetName: displayName(target), deadline: time.Now().Add(config.VoteWindow), duration: duration, voters: map[string]bool{voterID: true}}
+	if previous != nil {
+		p.mu.Unlock()
+		p.claimExpiredVotes()
+		return p.replyText(ctx, eventContext, "这个成员的投票刚刚到期，正在结算，请稍后再发起。")
+	}
+	now := time.Now()
+	current := &vote{id: p.nextID(), groupID: groupID, targetID: qqbot.MemberID(target.MemberOpenID), targetName: displayName(target), initiatorID: initiatorID, createdAt: now, deadline: now.Add(config.VoteWindow), duration: duration, status: VoteStatusActive, voters: make(map[string]VoteChoice), participants: make(map[string]bool)}
 	p.votes[key] = current
 	if err := p.saveStateLocked(ctx); err != nil {
 		if previous == nil {
@@ -108,12 +126,18 @@ func memberID(user qqbot.User) string {
 	if user.MemberOpenID != "" {
 		return user.MemberOpenID
 	}
+	if user.UserOpenID != "" {
+		return user.UserOpenID
+	}
 	return user.ID
 }
 
 func displayName(user qqbot.User) string {
 	if user.Username != "" {
 		return user.Username
+	}
+	if user.MemberOpenID == "" && user.UserOpenID != "" {
+		return user.UserOpenID
 	}
 	return user.MemberOpenID
 }

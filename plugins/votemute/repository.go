@@ -21,11 +21,31 @@ type VoteState struct {
 
 // VoteRecord is the serializable form of an active vote.
 type VoteRecord struct {
-	ID         string
-	GroupID    string
-	TargetID   string
-	TargetName string
-	Deadline   time.Time
-	Duration   time.Duration
-	Voters     map[string]bool
+	ID           string
+	GroupID      string
+	TargetID     string
+	TargetName   string
+	InitiatorID  string
+	CreatedAt    time.Time
+	Deadline     time.Time
+	Duration     time.Duration
+	Status       VoteStatus
+	LastError    string
+	MuteApplied  bool
+	Voters       map[string]VoteChoice
+	Participants map[string]bool
 }
+
+type VoteChoice string
+
+const (
+	VoteChoiceYes VoteChoice = "yes"
+	VoteChoiceNo  VoteChoice = "no"
+)
+
+type VoteStatus string
+
+const (
+	VoteStatusActive   VoteStatus = "active"
+	VoteStatusSettling VoteStatus = "settling"
+)

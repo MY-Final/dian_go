@@ -11,18 +11,33 @@ import (
 
 func (p *Plugin) handleInteraction(ctx context.Context, eventContext *qqbot.Context) error {
 	interaction := eventContext.Interaction
-	if interaction == nil || interaction.Type != 11 {
+	if interaction == nil {
+		return nil
+	}
+	// Type 11 is the inline-keyboard callback used by this plugin. Type 12 is
+	// also acknowledged by QQ, but this plugin has no quick-menu actions for
+	// it. Do not leave a supported interaction loading until the client timeout.
+	if interaction.Type == 12 {
+		return eventContext.Respond(ctx, qqbot.InteractionFailed)
+	}
+	if interaction.Type != 11 {
 		return nil
 	}
 	kind, args, ok := parseAction(interaction.ButtonData)
 	if !ok {
-		return nil
+		// Stale buttons can outlive a plugin update. They still need a terminal
+		// response, otherwise QQ reports a request timeout to the user.
+		return eventContext.Respond(ctx, qqbot.InteractionFailed)
 	}
 	switch kind {
 	case "vote":
 		return p.handleVoteAction(ctx, eventContext, args)
 	case "cancel":
 		return p.handleCancelAction(ctx, eventContext, args)
+	case "retry":
+		return p.handleSettlementRetry(ctx, eventContext, args)
+	case "settle-cancel":
+		return p.handleSettlementCancel(ctx, eventContext, args)
 	case "unmute":
 		return p.handleUnmute(ctx, eventContext, args)
 	case "menu":
@@ -61,10 +76,7 @@ func (p *Plugin) handleCancelAction(ctx context.Context, eventContext *qqbot.Con
 	interaction := eventContext.Interaction
 	p.mu.Lock()
 	key, current := p.findVoteLocked(interaction.GroupID, args[0])
-	if current == nil || time.Now().After(current.deadline) {
-		if key != "" {
-			delete(p.votes, key)
-		}
+	if current == nil || current.status != VoteStatusActive || !time.Now().Before(current.deadline) {
 		p.mu.Unlock()
 		return eventContext.Respond(ctx, qqbot.InteractionDuplicate)
 	}
@@ -90,6 +102,82 @@ func (p *Plugin) handleCancelAction(ctx context.Context, eventContext *qqbot.Con
 			return p.sendStatus(workContext, groupID, "投票状态保存失败，取消操作未完成。")
 		}
 		return p.sendStatus(workContext, groupID, "已取消这项禁言投票。")
+	})
+	return nil
+}
+
+func (p *Plugin) handleSettlementRetry(ctx context.Context, eventContext *qqbot.Context, args []string) error {
+	if len(args) != 1 || !hasInteractionMember(eventContext.Interaction) {
+		return eventContext.Respond(ctx, qqbot.InteractionForbidden)
+	}
+	interaction := eventContext.Interaction
+	p.mu.Lock()
+	key, current := p.findVoteLocked(interaction.GroupID, args[0])
+	if current == nil || current.status != VoteStatusSettling {
+		p.mu.Unlock()
+		return eventContext.Respond(ctx, qqbot.InteractionDuplicate)
+	}
+	previous := cloneVote(current)
+	current.lastError = ""
+	p.mu.Unlock()
+	if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
+		p.mu.Lock()
+		if live := p.votes[key]; live != nil && sameVoteState(live, current) {
+			p.votes[key] = previous
+		}
+		p.mu.Unlock()
+		return err
+	}
+	p.runAsync(eventContext, func(workContext context.Context) error {
+		p.mu.Lock()
+		if live := p.votes[key]; live != nil && live.status == VoteStatusSettling {
+			if err := p.saveStateLocked(workContext); err != nil {
+				live.lastError = err.Error()
+				_ = p.saveStateLocked(context.Background())
+				p.mu.Unlock()
+				return err
+			}
+		}
+		p.mu.Unlock()
+		p.scheduleSettlement(key)
+		return nil
+	})
+	return nil
+}
+
+func (p *Plugin) handleSettlementCancel(ctx context.Context, eventContext *qqbot.Context, args []string) error {
+	if len(args) != 1 || !hasInteractionMember(eventContext.Interaction) {
+		return eventContext.Respond(ctx, qqbot.InteractionForbidden)
+	}
+	interaction := eventContext.Interaction
+	p.mu.Lock()
+	key, current := p.findVoteLocked(interaction.GroupID, args[0])
+	if current == nil || current.status != VoteStatusSettling {
+		p.mu.Unlock()
+		return eventContext.Respond(ctx, qqbot.InteractionDuplicate)
+	}
+	previous := cloneVote(current)
+	delete(p.votes, key)
+	p.mu.Unlock()
+	if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
+		p.mu.Lock()
+		if _, exists := p.votes[key]; !exists {
+			p.votes[key] = previous
+		}
+		p.mu.Unlock()
+		return err
+	}
+	p.runAsync(eventContext, func(workContext context.Context) error {
+		p.mu.Lock()
+		err := p.saveStateLocked(workContext)
+		if err != nil {
+			p.votes[key] = previous
+		}
+		p.mu.Unlock()
+		if err != nil {
+			return p.sendStatus(workContext, previous.groupID, "放弃执行失败，请稍后重试。")
+		}
+		return p.sendStatus(workContext, previous.groupID, "已放弃这次禁言执行。")
 	})
 	return nil
 }

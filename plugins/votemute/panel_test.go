@@ -49,6 +49,15 @@ func TestPanelAndMuteListViews(t *testing.T) {
 	}
 }
 
+func TestCannotStartVoteForAlreadyMutedTarget(t *testing.T) {
+	_, registrar, messages, groups := newTestPlugin()
+	groups.muteStatus.Members = []qqbot.MutedMember{{MemberID: "target"}}
+	invokeCommand(t, registrar, messages, "member", false)
+	if len(messages.replies) != 1 || messages.replies[0].Keyboard != nil || !strings.Contains(messages.replies[0].Text, "已经被禁言") {
+		t.Fatalf("already muted target response = %#v", messages.replies)
+	}
+}
+
 func TestActiveVoteCancelIsAdminOnlyAndGroupScoped(t *testing.T) {
 	plugin, registrar, messages, _ := newTestPlugin()
 	invokeCommand(t, registrar, messages, "member", false)
@@ -109,7 +118,7 @@ func (m *delayedMessages) Reply(context.Context, qqbot.MessageEvent, qqbot.Outgo
 }
 
 func TestInteractionAcknowledgesBeforeFollowUpSend(t *testing.T) {
-	plugin := New()
+	plugin := NewWithRepository(&testVoteRepository{})
 	registrar := &testRegistrar{}
 	messages := &delayedMessages{started: make(chan struct{}), release: make(chan struct{})}
 	if err := plugin.Setup(qqbot.PluginContext{Events: registrar, Messages: messages, Groups: &testGroups{}}); err != nil {
@@ -163,5 +172,45 @@ func TestParseActionRejectsMalformedValues(t *testing.T) {
 	kind, args, ok := parseAction("votemute:v1:vote:42:yes")
 	if !ok || kind != "vote" || len(args) != 2 || args[0] != "42" || args[1] != "yes" {
 		t.Fatalf("valid action parsed as kind=%q args=%#v ok=%v", kind, args, ok)
+	}
+}
+
+func TestVoteMessageShowsVoterChoices(t *testing.T) {
+	message := (&Plugin{}).voteMessage(&vote{
+		targetName:   "目标",
+		deadline:     time.Now().Add(time.Minute),
+		voters:       map[string]VoteChoice{"member-b": VoteChoiceNo, "member-a": VoteChoiceYes},
+		participants: map[string]bool{"member-a": true, "member-b": true, "member-c": true},
+	}, 3)
+	if message.Markdown == nil {
+		t.Fatal("vote message has no markdown")
+	}
+	content := message.Markdown.Content
+	for _, expected := range []string{
+		"赞成（1）：<qqbot-at-user id=\"member-a\"/>",
+		"反对（1）：<qqbot-at-user id=\"member-b\"/>",
+		"弃权/未投票：1",
+	} {
+		if !strings.Contains(content, expected) {
+			t.Fatalf("vote message missing %q: %s", expected, content)
+		}
+	}
+}
+
+func TestInteractionAcknowledgesStaleAndUnsupportedActions(t *testing.T) {
+	_, registrar, _, _ := newTestPlugin()
+	handler := registrar.handlers[qqbot.EventInteraction]
+	for _, interaction := range []qqbot.InteractionEvent{
+		{Type: 11, ButtonData: "votemute:v0:mutes:0"},
+		{Type: 11, ButtonData: "old-button"},
+		{Type: 12, ButtonData: "quick-menu"},
+	} {
+		responses := &testInteractions{}
+		if err := handler(context.Background(), &qqbot.Context{Interaction: &interaction, Interactions: responses}); err != nil {
+			t.Fatalf("interaction %#v: %v", interaction, err)
+		}
+		if len(responses.codes) != 1 || responses.codes[0] != qqbot.InteractionFailed {
+			t.Fatalf("interaction %#v response = %#v", interaction, responses.codes)
+		}
 	}
 }

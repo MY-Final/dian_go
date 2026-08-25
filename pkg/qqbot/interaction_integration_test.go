@@ -70,8 +70,8 @@ func TestBotRoutesInteractionAndAcknowledgesIt(t *testing.T) {
 			return
 		}
 		_ = conn.WriteJSON(map[string]any{"op": 0, "s": 1, "t": "READY", "d": map[string]any{"session_id": "session-1"}})
-		_ = conn.WriteJSON(map[string]any{"id": "interaction-id", "op": 0, "s": 2, "t": "INTERACTION_CREATE", "d": map[string]any{
-			"type": 11, "scene": "group", "chat_type": 1, "group_openid": "group-openid", "group_member_openid": "member-openid",
+		_ = conn.WriteJSON(map[string]any{"op": 0, "s": 2, "t": "INTERACTION_CREATE", "d": map[string]any{
+			"id": "interaction-id", "type": 11, "scene": "group", "chat_type": 1, "group_openid": "group-openid", "group_member_openid": "member-openid",
 			"data": map[string]any{"type": 11, "resolved": map[string]any{"button_id": "yes", "button_data": "vote:yes"}},
 		}})
 		<-time.After(200 * time.Millisecond)

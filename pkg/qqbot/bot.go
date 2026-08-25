@@ -277,7 +277,14 @@ func (b *Bot) normalize(payload wire.Payload) (Event, string, error) {
 		if err != nil {
 			return Event{}, "", err
 		}
-		value := InteractionEvent{ID: event.ID, Type: rawValue.Type, Scene: rawValue.Scene, ChatType: rawValue.ChatType, GroupID: rawValue.GroupID, MemberID: rawValue.MemberID, UserID: rawValue.UserID, Timestamp: rawValue.Timestamp, ButtonID: rawValue.ButtonID, ButtonData: rawValue.ButtonData}
+		interactionID := rawValue.ID
+		if interactionID == "" {
+			// Older fixtures and some proxies put the interaction ID on the
+			// gateway envelope. QQ's native gateway puts it in d.id.
+			interactionID = event.ID
+		}
+		value := InteractionEvent{ID: interactionID, Type: rawValue.Type, Scene: rawValue.Scene, ChatType: rawValue.ChatType, GroupID: rawValue.GroupID, MemberID: rawValue.MemberID, UserID: rawValue.UserID, Timestamp: rawValue.Timestamp, ButtonID: rawValue.ButtonID, ButtonData: rawValue.ButtonData}
+		event.ID = interactionID
 		event.Data = value
 		if value.GroupID != "" {
 			// Interaction callbacks have a much shorter acknowledgement window
@@ -385,6 +392,9 @@ func (s *services) send(ctx context.Context, target Target, message OutgoingMess
 func (s *services) Respond(ctx context.Context, interaction InteractionEvent, code InteractionResponseCode) error {
 	if interaction == (InteractionEvent{}) || (interaction.Type != 11 && interaction.Type != 12) {
 		return nil
+	}
+	if interaction.ID == "" {
+		return errors.New("interaction ID is empty")
 	}
 	return s.api.Do(ctx, http.MethodPut, "/interactions/"+url.PathEscape(interaction.ID), map[string]any{"code": int(code)}, nil)
 }

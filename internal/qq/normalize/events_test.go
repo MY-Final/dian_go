@@ -55,6 +55,7 @@ func TestJoinAndMemberEvents(t *testing.T) {
 
 func TestInteractionEventNormalizesButtonCallback(t *testing.T) {
 	value, err := InteractionEvent(wire.Payload{D: json.RawMessage(`{
+		"id":"interaction-id",
 		"type":11,"scene":"group","chat_type":1,"group_openid":"group-openid",
 		"group_member_openid":"member-openid","timestamp":"2026-08-25T12:00:00+08:00",
 		"data":{"type":11,"resolved":{"button_id":"yes","button_data":"votemute:1:yes"}}
@@ -62,7 +63,7 @@ func TestInteractionEventNormalizesButtonCallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if value.Type != 11 || value.GroupID != "group-openid" || value.MemberID != "member-openid" || value.ButtonID != "yes" || value.ButtonData != "votemute:1:yes" {
+	if value.ID != "interaction-id" || value.Type != 11 || value.GroupID != "group-openid" || value.MemberID != "member-openid" || value.ButtonID != "yes" || value.ButtonData != "votemute:1:yes" {
 		t.Fatalf("unexpected interaction: %#v", value)
 	}
 }
