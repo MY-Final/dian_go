@@ -122,6 +122,8 @@ func (b *Bot) Run(ctx context.Context) error {
 		}
 		if err := plugin.Setup(PluginContext{Events: registrar, Messages: b.services, Groups: b.services, JoinApprovals: b.services, Interactions: b.services, Storage: storage, Logger: b.logger, Config: pluginConfig}); err != nil {
 			b.logger.Error("plugin setup failed", "plugin", plugin.Name(), "error", err)
+		} else {
+			b.logger.Info("plugin enabled", "plugin", plugin.Name())
 		}
 	}
 	defer b.shutdownPlugins()
@@ -222,8 +224,10 @@ func (b *Bot) normalize(payload wire.Payload) (Event, string, error) {
 			b.gateway.SetSession(ready.SessionID)
 		}
 		b.setHealth(func(h *Health) { h.Ready = true })
+		b.logger.Info("gateway ready", "session_id", ready.SessionID, "sequence", event.Sequence)
 	case EventResumed:
 		b.setHealth(func(h *Health) { h.Ready = true })
+		b.logger.Info("gateway resumed", "sequence", event.Sequence)
 	case EventGroupAtMessage, EventGroupMessage, EventC2CMessage:
 		rawMessage, err := normalize.MessageEvent(string(eventType), payload)
 		if err != nil {

@@ -156,12 +156,14 @@ func (c *Client) connectOnce(ctx context.Context) error {
 		if err := c.write(ctx, wire.Payload{Op: OpResume, D: mustJSON(wire.ResumeData{Token: token, SessionID: sessionID, Seq: seq})}); err != nil {
 			return err
 		}
+		c.logger.Info("gateway resume sent", "session_id", sessionID, "sequence", seq)
 	} else {
 		c.logger.Info("gateway identifying")
 		identify := wire.IdentifyData{Token: "QQBot " + token, Intents: c.cfg.Intents, Shard: c.cfg.Shard, Properties: map[string]string{"$os": "linux", "$browser": "dian_go", "$device": "dian_go"}}
 		if err := c.write(ctx, wire.Payload{Op: OpIdentify, D: mustJSON(identify)}); err != nil {
 			return err
 		}
+		c.logger.Info("gateway identify sent", "intents", c.cfg.Intents, "shard", c.cfg.Shard)
 	}
 
 	heartbeatCtx, cancel := context.WithCancel(ctx)
@@ -178,6 +180,7 @@ func (c *Client) connectOnce(ctx context.Context) error {
 			c.seq = payload.S
 			c.mu.Unlock()
 		}
+		c.logger.Debug("gateway dispatch received", "type", payload.T, "event_id", payload.ID, "sequence", payload.S)
 		switch payload.Op {
 		case OpDispatch:
 			if c.handler != nil {
@@ -186,8 +189,10 @@ func (c *Client) connectOnce(ctx context.Context) error {
 				}
 			}
 		case OpReconnect:
+			c.logger.Warn("gateway requested reconnect")
 			return ErrReconnect
 		case OpInvalidSession:
+			c.logger.Warn("gateway invalid session")
 			return ErrInvalidSession
 		case OpHeartbeatAck:
 			c.logger.Debug("gateway heartbeat acknowledged")
