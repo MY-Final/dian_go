@@ -39,10 +39,12 @@ func (m *testMessages) Reply(_ context.Context, _ qqbot.MessageEvent, message qq
 }
 
 type testGroups struct {
-	mutes     []muteCall
-	unmutes   []muteCall
-	muteErr   error
-	unmuteErr error
+	mutes      []muteCall
+	unmutes    []muteCall
+	muteErr    error
+	unmuteErr  error
+	muteStatus qqbot.MuteStatus
+	statusErr  error
 }
 
 type muteCall struct {
@@ -59,7 +61,7 @@ func (g *testGroups) Unmute(_ context.Context, groupID qqbot.GroupID, memberID q
 	return g.unmuteErr
 }
 func (g *testGroups) GetMuteStatus(context.Context, qqbot.GroupID) (qqbot.MuteStatus, error) {
-	return qqbot.MuteStatus{}, nil
+	return g.muteStatus, g.statusErr
 }
 
 type testInteractions struct {
@@ -122,7 +124,7 @@ func TestVoteMuteNeedsThreeUniqueYesVotesAndMutesOnce(t *testing.T) {
 		t.Fatalf("mute result did not contain unmute button: %#v", messages.sends)
 	}
 	button := messages.sends[len(messages.sends)-1].Keyboard.Content.Rows[0].Buttons[0]
-	if button.Action.Permission.Type != 1 || !strings.HasPrefix(button.Action.Data, "votemute:unmute:") {
+	if button.Action.Permission.Type != 1 || !strings.HasPrefix(button.Action.Data, "votemute:v1:unmute:") {
 		t.Fatalf("unmute button = %#v", button)
 	}
 	if err := handler(context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "admin", ButtonData: button.Action.Data}, Interactions: &testInteractions{}}); err != nil {
@@ -173,7 +175,7 @@ func TestVoteMuteRejectsProtectedTargetsAndDuplicateVotes(t *testing.T) {
 }
 
 func TestVoteMuteReportsMuteFailure(t *testing.T) {
-	_, registrar, messages, groups := newTestPlugin()
+	plugin, registrar, messages, groups := newTestPlugin()
 	groups.muteErr = errors.New("permission denied")
 	invokeCommand(t, registrar, messages, "member", false)
 	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
@@ -184,6 +186,9 @@ func TestVoteMuteReportsMuteFailure(t *testing.T) {
 	}
 	if len(groups.mutes) != 1 {
 		t.Fatalf("mutes = %#v", groups.mutes)
+	}
+	if len(plugin.votes) != 1 {
+		t.Fatalf("failed mute should keep vote for retry, votes = %#v", plugin.votes)
 	}
 }
 
