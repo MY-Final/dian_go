@@ -1,0 +1,173 @@
+package votemute
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"dian_go/pkg/qqbot"
+)
+
+type testRegistrar struct {
+	handlers map[qqbot.EventType]qqbot.EventHandler
+}
+
+func (r *testRegistrar) On(eventType qqbot.EventType, handler qqbot.EventHandler) {
+	if r.handlers == nil {
+		r.handlers = make(map[qqbot.EventType]qqbot.EventHandler)
+	}
+	r.handlers[eventType] = handler
+}
+func (r *testRegistrar) OnMessage(qqbot.EventHandler) {}
+
+type testMessages struct {
+	replies []qqbot.OutgoingMessage
+	sends   []qqbot.OutgoingMessage
+}
+
+func (m *testMessages) Send(context.Context, qqbot.Target, qqbot.OutgoingMessage) (*qqbot.SentMessage, error) {
+	return &qqbot.SentMessage{}, nil
+}
+func (m *testMessages) Reply(_ context.Context, _ qqbot.MessageEvent, message qqbot.OutgoingMessage) (*qqbot.SentMessage, error) {
+	m.replies = append(m.replies, message)
+	return &qqbot.SentMessage{}, nil
+}
+
+type testGroups struct {
+	mutes   []muteCall
+	muteErr error
+}
+
+type muteCall struct {
+	groupID  qqbot.GroupID
+	memberID qqbot.MemberID
+}
+
+func (g *testGroups) Mute(_ context.Context, groupID qqbot.GroupID, memberID qqbot.MemberID, _ time.Time) error {
+	g.mutes = append(g.mutes, muteCall{groupID: groupID, memberID: memberID})
+	return g.muteErr
+}
+func (g *testGroups) Unmute(context.Context, qqbot.GroupID, qqbot.MemberID) error { return nil }
+func (g *testGroups) GetMuteStatus(context.Context, qqbot.GroupID) (qqbot.MuteStatus, error) {
+	return qqbot.MuteStatus{}, nil
+}
+
+type testInteractions struct {
+	codes []qqbot.InteractionResponseCode
+}
+
+func (i *testInteractions) Respond(_ context.Context, _ qqbot.InteractionEvent, code qqbot.InteractionResponseCode) error {
+	i.codes = append(i.codes, code)
+	return nil
+}
+
+func newTestPlugin() (*Plugin, *testRegistrar, *testMessages, *testGroups) {
+	plugin := New()
+	registrar := &testRegistrar{}
+	messages := &testMessages{}
+	groups := &testGroups{}
+	if err := plugin.Setup(qqbot.PluginContext{Events: registrar, Messages: messages, Groups: groups, Interactions: &testInteractions{}}); err != nil {
+		panic(err)
+	}
+	return plugin, registrar, messages, groups
+}
+
+func commandContext(messages *testMessages, role string, bot bool) *qqbot.Context {
+	return &qqbot.Context{Messages: messages, Message: &qqbot.MessageEvent{
+		Content:      "投票禁言",
+		Author:       qqbot.User{MemberOpenID: "voter-1"},
+		Conversation: qqbot.Conversation{Type: qqbot.ConversationGroup, ID: "group"},
+		Mentions:     []qqbot.User{{Username: "target", MemberOpenID: "target", MemberRole: role, Bot: bot}},
+	}}
+}
+
+func TestVoteMuteNeedsThreeUniqueYesVotesAndMutesOnce(t *testing.T) {
+	plugin, registrar, messages, groups := newTestPlugin()
+	if err := registrar.handlers[qqbot.EventGroupAtMessage](context.Background(), commandContext(messages, "member", false)); err != nil {
+		t.Fatal(err)
+	}
+	if len(messages.replies) != 1 || messages.replies[0].Keyboard == nil {
+		t.Fatalf("vote message = %#v", messages.replies)
+	}
+	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
+	handler := registrar.handlers[qqbot.EventInteraction]
+	for _, member := range []string{"voter-2", "voter-3"} {
+		ctx := &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: member, ButtonData: data}, Interactions: &testInteractions{}}
+		if err := handler(context.Background(), ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(groups.mutes) != 1 || groups.mutes[0].memberID != "target" {
+		t.Fatalf("mutes = %#v", groups.mutes)
+	}
+	if plugin == nil {
+		t.Fatal("plugin unexpectedly nil")
+	}
+}
+
+func TestVoteMuteRejectsProtectedTargetsAndDuplicateVotes(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		role string
+		bot  bool
+	}{
+		{name: "admin", role: "admin"},
+		{name: "owner", role: "owner"},
+		{name: "unknown", role: ""},
+		{name: "bot", role: "member", bot: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, registrar, messages, _ := newTestPlugin()
+			if err := registrar.handlers[qqbot.EventGroupAtMessage](context.Background(), commandContext(messages, test.role, test.bot)); err != nil {
+				t.Fatal(err)
+			}
+			if len(messages.replies) != 1 || messages.replies[0].Keyboard != nil {
+				t.Fatalf("protected target message = %#v", messages.replies)
+			}
+		})
+	}
+
+	_, registrar, messages, groups := newTestPlugin()
+	if err := registrar.handlers[qqbot.EventGroupAtMessage](context.Background(), commandContext(messages, "member", false)); err != nil {
+		t.Fatal(err)
+	}
+	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
+	responses := &testInteractions{}
+	interaction := &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "voter-2", ButtonData: data}, Interactions: responses}
+	if err := registrar.handlers[qqbot.EventInteraction](context.Background(), interaction); err != nil {
+		t.Fatal(err)
+	}
+	if err := registrar.handlers[qqbot.EventInteraction](context.Background(), interaction); err != nil {
+		t.Fatal(err)
+	}
+	if len(responses.codes) != 2 || responses.codes[1] != qqbot.InteractionDuplicate {
+		t.Fatalf("interaction responses = %#v", responses.codes)
+	}
+}
+
+func TestVoteMuteReportsMuteFailure(t *testing.T) {
+	_, registrar, messages, groups := newTestPlugin()
+	groups.muteErr = errors.New("permission denied")
+	if err := registrar.handlers[qqbot.EventGroupAtMessage](context.Background(), commandContext(messages, "member", false)); err != nil {
+		t.Fatal(err)
+	}
+	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
+	for _, member := range []string{"voter-2", "voter-3"} {
+		if err := registrar.handlers[qqbot.EventInteraction](context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: member, ButtonData: data}, Interactions: &testInteractions{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(groups.mutes) != 1 {
+		t.Fatalf("mutes = %#v", groups.mutes)
+	}
+}
+
+func TestParseDuration(t *testing.T) {
+	if duration, err := parseDuration("投票禁言 1d", "投票禁言", time.Minute); err != nil || duration != 24*time.Hour {
+		t.Fatalf("duration = %s, err = %v", duration, err)
+	}
+	if _, err := parseDuration("投票禁言 31d", "投票禁言", time.Minute); err == nil {
+		t.Fatal("duration over 30 days was accepted")
+	}
+}

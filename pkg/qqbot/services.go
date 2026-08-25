@@ -45,3 +45,18 @@ type JoinApprovalService interface {
 	Approve(context.Context, JoinRequest) error
 	Decline(context.Context, JoinRequest, string, bool) error
 }
+
+type InteractionResponseCode int
+
+const (
+	InteractionOK          InteractionResponseCode = 0
+	InteractionFailed      InteractionResponseCode = 1
+	InteractionRateLimited InteractionResponseCode = 2
+	InteractionDuplicate   InteractionResponseCode = 3
+	InteractionForbidden   InteractionResponseCode = 4
+	InteractionAdminOnly   InteractionResponseCode = 5
+)
+
+type InteractionService interface {
+	Respond(context.Context, InteractionEvent, InteractionResponseCode) error
+}

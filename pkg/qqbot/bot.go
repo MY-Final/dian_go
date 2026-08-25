@@ -120,7 +120,7 @@ func (b *Bot) Run(ctx context.Context) error {
 		if provider, ok := plugin.(IntentProvider); ok {
 			intents |= provider.RequiredIntents()
 		}
-		if err := plugin.Setup(PluginContext{Events: registrar, Messages: b.services, Groups: b.services, JoinApprovals: b.services, Storage: storage, Logger: b.logger, Config: pluginConfig}); err != nil {
+		if err := plugin.Setup(PluginContext{Events: registrar, Messages: b.services, Groups: b.services, JoinApprovals: b.services, Interactions: b.services, Storage: storage, Logger: b.logger, Config: pluginConfig}); err != nil {
 			b.logger.Error("plugin setup failed", "plugin", plugin.Name(), "error", err)
 		}
 	}
@@ -268,6 +268,17 @@ func (b *Bot) normalize(payload wire.Payload) (Event, string, error) {
 		value := GroupMemberEvent{GroupID: rawValue.GroupID, MemberID: rawValue.MemberID, UserID: rawValue.UserID, At: rawValue.At}
 		event.Data = value
 		return event, "group:" + value.GroupID, nil
+	case EventInteraction:
+		rawValue, err := normalize.InteractionEvent(payload)
+		if err != nil {
+			return Event{}, "", err
+		}
+		value := InteractionEvent{ID: event.ID, Type: rawValue.Type, Scene: rawValue.Scene, ChatType: rawValue.ChatType, GroupID: rawValue.GroupID, MemberID: rawValue.MemberID, UserID: rawValue.UserID, Timestamp: rawValue.Timestamp, ButtonID: rawValue.ButtonID, ButtonData: rawValue.ButtonData}
+		event.Data = value
+		if value.GroupID != "" {
+			return event, "group:" + value.GroupID, nil
+		}
+		return event, "c2c:" + value.UserID, nil
 	default:
 		var value any
 		if len(payload.D) > 0 {
@@ -284,10 +295,14 @@ func (b *Bot) handleEvent(event Event) {
 	messageHandlers := append([]EventHandler(nil), b.messages...)
 	b.mu.RUnlock()
 	var message *MessageEvent
+	var interaction *InteractionEvent
 	if value, ok := event.Data.(MessageEvent); ok {
 		message = &value
 	}
-	ctx := &Context{Event: event, Message: message, Messages: b.services, Groups: b.services, JoinApprovals: b.services, Logger: b.logger, Timeout: b.cfg.HandlerTimeout.Duration()}
+	if value, ok := event.Data.(InteractionEvent); ok {
+		interaction = &value
+	}
+	ctx := &Context{Event: event, Message: message, Interaction: interaction, Messages: b.services, Groups: b.services, JoinApprovals: b.services, Interactions: b.services, Logger: b.logger, Timeout: b.cfg.HandlerTimeout.Duration()}
 	if message != nil {
 		handlers = append(handlers, messageHandlers...)
 	}
@@ -334,6 +349,9 @@ func (s *services) send(ctx context.Context, target Target, message OutgoingMess
 	} else {
 		return nil, errors.New("outgoing message is empty")
 	}
+	if message.Keyboard != nil {
+		body["keyboard"] = message.Keyboard
+	}
 	if messageID != "" {
 		body["msg_id"] = messageID
 		body["msg_seq"] = messageSeq
@@ -355,6 +373,13 @@ func (s *services) send(ctx context.Context, target Target, message OutgoingMess
 		return nil, err
 	}
 	return &SentMessage{ID: response.ID, Target: target, Content: response.Content}, nil
+}
+
+func (s *services) Respond(ctx context.Context, interaction InteractionEvent, code InteractionResponseCode) error {
+	if interaction == (InteractionEvent{}) || (interaction.Type != 11 && interaction.Type != 12) {
+		return nil
+	}
+	return s.api.Do(ctx, http.MethodPut, "/interactions/"+url.PathEscape(interaction.ID), map[string]any{"code": int(code)}, nil)
 }
 
 func (s *services) Mute(ctx context.Context, groupID GroupID, memberID MemberID, expireAt time.Time) error {

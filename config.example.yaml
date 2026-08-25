@@ -19,3 +19,9 @@ plugins:
   - name: pingpong
     enabled: true
     config: {}
+  - name: votemute
+    enabled: true
+    config:
+      threshold: 3
+      vote_window: 5m
+      mute_duration: 10m

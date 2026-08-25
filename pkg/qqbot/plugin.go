@@ -20,6 +20,7 @@ type PluginContext struct {
 	Messages      MessageService
 	Groups        GroupService
 	JoinApprovals JoinApprovalService
+	Interactions  InteractionService
 	Storage       Storage
 	Logger        *slog.Logger
 	Config        map[string]any

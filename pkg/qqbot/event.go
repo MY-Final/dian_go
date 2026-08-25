@@ -17,6 +17,7 @@ const (
 	EventGroupJoin      EventType = "GROUP_JOIN_REQUEST"
 	EventGroupMemberAdd EventType = "GROUP_MEMBER_ADD"
 	EventGroupMemberRem EventType = "GROUP_MEMBER_REMOVE"
+	EventInteraction    EventType = "INTERACTION_CREATE"
 )
 
 type Event struct {
@@ -96,6 +97,19 @@ type GroupMemberEvent struct {
 	MemberID string
 	UserID   string
 	At       time.Time
+}
+
+type InteractionEvent struct {
+	ID         string
+	Type       int
+	Scene      string
+	ChatType   int
+	GroupID    string
+	MemberID   string
+	UserID     string
+	Timestamp  time.Time
+	ButtonID   string
+	ButtonData string
 }
 
 type EventHandler func(context.Context, *Context) error

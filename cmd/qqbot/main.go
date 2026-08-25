@@ -8,6 +8,7 @@ import (
 
 	"dian_go/examples/pingpong"
 	"dian_go/pkg/qqbot"
+	"dian_go/plugins/votemute"
 )
 
 func main() {
@@ -25,6 +26,10 @@ func main() {
 
 	bot := qqbot.New(cfg, logger)
 	if err := bot.Register(pingpong.New()); err != nil {
+		logger.Error("register plugin failed", "error", err)
+		os.Exit(2)
+	}
+	if err := bot.Register(votemute.New()); err != nil {
 		logger.Error("register plugin failed", "error", err)
 		os.Exit(2)
 	}

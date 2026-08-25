@@ -67,6 +67,7 @@ type PluginConfig struct {
 const (
 	IntentGroupAndC2C uint64 = 1 << 25
 	IntentGroupMember uint64 = 1 << 24
+	IntentInteraction uint64 = 1 << 26
 )
 
 func DefaultConfig() Config {

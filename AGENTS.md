@@ -7,7 +7,8 @@ Backend-only Go QQ Bot framework targeting Go 1.24+.
 - `cmd/qqbot/`: executable entrypoint.
 - `pkg/qqbot/`: public APIs, events, plugins, services, storage, and Agent contracts.
 - `internal/qq/`: Gateway, auth, HTTP API, wire models, normalization, dedupe, and dispatch.
-- `examples/pingpong/` and `testdata/events/`: plugin example and credential-free fixtures.
+- `examples/pingpong/` and `plugins/votemute/`: plugin examples and reusable plugins.
+- `testdata/events/`: credential-free protocol fixtures.
 - `docs/`, `plan/pending/`, and `task/`: architecture notes, approved plans, and task state.
 
 Keep protocol models inside `internal/qq`; plugins should depend on normalized public types and typed services from `pkg/qqbot`.

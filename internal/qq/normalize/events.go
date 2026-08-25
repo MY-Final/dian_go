@@ -49,6 +49,18 @@ type Member struct {
 	At                        time.Time
 }
 
+type Interaction struct {
+	Type       int
+	Scene      string
+	ChatType   int
+	GroupID    string
+	MemberID   string
+	UserID     string
+	Timestamp  time.Time
+	ButtonID   string
+	ButtonData string
+}
+
 type RawUser struct {
 	ID           string `json:"id"`
 	Username     string `json:"username"`
@@ -106,6 +118,22 @@ type RawMember struct {
 	UserID      string `json:"user_openid"`
 }
 
+type RawInteraction struct {
+	Type              int    `json:"type"`
+	Scene             string `json:"scene"`
+	ChatType          int    `json:"chat_type"`
+	Timestamp         string `json:"timestamp"`
+	GroupOpenID       string `json:"group_openid"`
+	GroupMemberOpenID string `json:"group_member_openid"`
+	UserOpenID        string `json:"user_openid"`
+	Data              struct {
+		Resolved struct {
+			ButtonID   string `json:"button_id"`
+			ButtonData string `json:"button_data"`
+		} `json:"resolved"`
+	} `json:"data"`
+}
+
 func MessageEvent(eventType string, payload wire.Payload) (Message, error) {
 	var raw RawMessage
 	if err := json.Unmarshal(payload.D, &raw); err != nil {
@@ -134,6 +162,14 @@ func MemberEvent(payload wire.Payload) (Member, error) {
 		return Member{}, err
 	}
 	return Member{GroupID: raw.GroupOpenID, MemberID: raw.MemberID, UserID: raw.UserID, At: time.Unix(raw.Timestamp, 0)}, nil
+}
+
+func InteractionEvent(payload wire.Payload) (Interaction, error) {
+	var raw RawInteraction
+	if err := json.Unmarshal(payload.D, &raw); err != nil {
+		return Interaction{}, err
+	}
+	return Interaction{Type: raw.Type, Scene: raw.Scene, ChatType: raw.ChatType, GroupID: raw.GroupOpenID, MemberID: raw.GroupMemberOpenID, UserID: raw.UserOpenID, Timestamp: parseTime(raw.Timestamp), ButtonID: raw.Data.Resolved.ButtonID, ButtonData: raw.Data.Resolved.ButtonData}, nil
 }
 
 func user(value RawUser) User {

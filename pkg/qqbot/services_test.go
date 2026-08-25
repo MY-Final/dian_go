@@ -61,6 +61,44 @@ func TestServicesRejectInvalidMessagesAndTargets(t *testing.T) {
 	}
 }
 
+func TestServicesEncodeKeyboardAndAcknowledgeInteraction(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v2/groups/g/messages":
+			keyboard := body["keyboard"].(map[string]any)
+			content := keyboard["content"].(map[string]any)
+			rows := content["rows"].([]any)
+			buttons := rows[0].(map[string]any)["buttons"].([]any)
+			if buttons[0].(map[string]any)["id"] != "yes" {
+				t.Errorf("keyboard = %#v", keyboard)
+			}
+		case r.Method == http.MethodPut && r.URL.Path == "/interactions/interaction-id":
+			if body["code"] != float64(0) {
+				t.Errorf("interaction body = %#v", body)
+			}
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+
+	client := &api.Client{BaseURL: server.URL, HTTPClient: server.Client(), Token: testToken("token")}
+	service := &services{api: client}
+	message := OutgoingMessage{Text: "vote", Keyboard: &Keyboard{Content: &KeyboardContent{Rows: []KeyboardRow{{Buttons: []KeyboardButton{{ID: "yes", Action: ButtonAction{Type: 1, Data: "yes"}}}}}}}}
+	if _, err := service.Send(context.Background(), Target{Type: ConversationGroup, ID: "g"}, message); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Respond(context.Background(), InteractionEvent{ID: "interaction-id", Type: 11}, InteractionOK); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGroupAndJoinAdministrationServices(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
