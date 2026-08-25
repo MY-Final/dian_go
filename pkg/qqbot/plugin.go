@@ -1,0 +1,21 @@
+package qqbot
+
+import (
+	"context"
+	"log/slog"
+)
+
+type Plugin interface {
+	Name() string
+	Setup(PluginContext) error
+	Close(context.Context) error
+}
+
+type PluginContext struct {
+	Events        EventRegistrar
+	Messages      MessageService
+	Groups        GroupService
+	JoinApprovals JoinApprovalService
+	Storage       Storage
+	Logger        *slog.Logger
+}

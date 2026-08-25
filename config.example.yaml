@@ -1,0 +1,21 @@
+app_id: ""
+client_secret: ""
+api_base_url: "https://api.bot.qq.com"
+intents: 33554432 # GROUP_AND_C2C_EVENT (1 << 25)
+http_timeout: 15s
+handler_timeout: 30s
+reconnect:
+  min_delay: 1s
+  max_delay: 30s
+queue:
+  capacity: 256
+dedupe:
+  capacity: 4096
+  ttl: 10m
+log:
+  level: info
+  format: text
+plugins:
+  - name: pingpong
+    enabled: true
+    config: {}
