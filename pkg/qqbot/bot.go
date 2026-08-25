@@ -110,7 +110,7 @@ func (b *Bot) Run(ctx context.Context) error {
 
 	registrar := &registrar{bot: b}
 	storage := NewMemoryStorage()
-	intents := b.cfg.Intents
+	intents := b.requiredIntents()
 	for _, plugin := range b.plugins {
 		pluginConfig, enabled := b.pluginConfig(plugin.Name())
 		if !enabled {
@@ -170,6 +170,16 @@ func (b *Bot) pluginConfig(name string) (map[string]any, bool) {
 		}
 	}
 	return map[string]any{}, true
+}
+
+func (b *Bot) requiredIntents() uint64 {
+	intents := b.cfg.Intents
+	for _, plugin := range b.plugins {
+		if provider, ok := plugin.(IntentProvider); ok {
+			intents |= provider.RequiredIntents()
+		}
+	}
+	return intents
 }
 
 type registrar struct{ bot *Bot }
