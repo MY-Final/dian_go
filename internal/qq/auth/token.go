@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,8 +23,28 @@ type Manager struct {
 }
 
 type response struct {
-	AccessToken string `json:"access_token"`
-	ExpiresIn   int64  `json:"expires_in"`
+	AccessToken string    `json:"access_token"`
+	ExpiresIn   expiresIn `json:"expires_in"`
+}
+
+// expiresIn accepts both JSON numbers and quoted numbers returned by QQ API deployments.
+type expiresIn int64
+
+func (e *expiresIn) UnmarshalJSON(data []byte) error {
+	value := strings.TrimSpace(string(data))
+	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+		var text string
+		if err := json.Unmarshal(data, &text); err != nil {
+			return err
+		}
+		value = text
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return fmt.Errorf("parse expires_in: %w", err)
+	}
+	*e = expiresIn(parsed)
+	return nil
 }
 
 func (m *Manager) Token(ctx context.Context) (string, error) {
