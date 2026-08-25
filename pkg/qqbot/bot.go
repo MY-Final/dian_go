@@ -127,13 +127,9 @@ func (b *Bot) Run(ctx context.Context) error {
 		}
 		gatewayURL = response.URL
 	}
-	accessToken, err := tokenManager.Token(ctx)
-	if err != nil {
-		return fmt.Errorf("get access token: %w", err)
-	}
-	b.gateway = gateway.New(gateway.Config{URL: gatewayURL, Token: accessToken, Intents: b.cfg.Intents, MinBackoff: b.cfg.Reconnect.MinDelay.Duration(), MaxBackoff: b.cfg.Reconnect.MaxDelay.Duration()}, b.handlePayload, b.logger)
+	b.gateway = gateway.New(gateway.Config{URL: gatewayURL, TokenSource: tokenManager.Token, Intents: b.cfg.Intents, MinBackoff: b.cfg.Reconnect.MinDelay.Duration(), MaxBackoff: b.cfg.Reconnect.MaxDelay.Duration()}, b.handlePayload, b.logger)
 	b.setHealth(func(h *Health) { h.Connected = true })
-	err = b.gateway.Run(ctx)
+	err := b.gateway.Run(ctx)
 	b.setHealth(func(h *Health) { h.Connected = false; h.Ready = false })
 	if errors.Is(err, context.Canceled) {
 		return nil

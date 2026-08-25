@@ -31,12 +31,13 @@ var (
 )
 
 type Config struct {
-	URL        string
-	Token      string
-	Intents    uint64
-	Shard      [2]int
-	MinBackoff time.Duration
-	MaxBackoff time.Duration
+	URL         string
+	Token       string
+	TokenSource func(context.Context) (string, error)
+	Intents     uint64
+	Shard       [2]int
+	MinBackoff  time.Duration
+	MaxBackoff  time.Duration
 }
 
 type Handler func(context.Context, wire.Payload) error
@@ -109,6 +110,15 @@ func (c *Client) connectOnce(ctx context.Context) error {
 	c.mu.Lock()
 	c.conn = conn
 	c.mu.Unlock()
+	connectionDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-connectionDone:
+		}
+	}()
+	defer close(connectionDone)
 	defer func() { conn.Close(); c.mu.Lock(); c.conn = nil; c.mu.Unlock() }()
 
 	var hello wire.Payload
@@ -130,12 +140,16 @@ func (c *Client) connectOnce(ctx context.Context) error {
 	sessionID, seq := c.sessionID, c.seq
 	c.mu.RUnlock()
 	c.resuming = sessionID != ""
+	token, err := c.token(ctx)
+	if err != nil {
+		return err
+	}
 	if c.resuming {
-		if err := c.write(ctx, wire.Payload{Op: OpResume, D: mustJSON(wire.ResumeData{Token: c.cfg.Token, SessionID: sessionID, Seq: seq})}); err != nil {
+		if err := c.write(ctx, wire.Payload{Op: OpResume, D: mustJSON(wire.ResumeData{Token: token, SessionID: sessionID, Seq: seq})}); err != nil {
 			return err
 		}
 	} else {
-		identify := wire.IdentifyData{Token: "QQBot " + c.cfg.Token, Intents: c.cfg.Intents, Shard: c.cfg.Shard, Properties: map[string]string{"$os": "linux", "$browser": "dian_go", "$device": "dian_go"}}
+		identify := wire.IdentifyData{Token: "QQBot " + token, Intents: c.cfg.Intents, Shard: c.cfg.Shard, Properties: map[string]string{"$os": "linux", "$browser": "dian_go", "$device": "dian_go"}}
 		if err := c.write(ctx, wire.Payload{Op: OpIdentify, D: mustJSON(identify)}); err != nil {
 			return err
 		}
@@ -212,6 +226,16 @@ func (c *Client) clearSession() {
 	c.sessionID = ""
 	c.seq = 0
 	c.mu.Unlock()
+}
+
+func (c *Client) token(ctx context.Context) (string, error) {
+	if c.cfg.TokenSource != nil {
+		return c.cfg.TokenSource(ctx)
+	}
+	if c.cfg.Token == "" {
+		return "", errors.New("gateway token is empty")
+	}
+	return c.cfg.Token, nil
 }
 
 func (c *Client) SetSession(id string) {
