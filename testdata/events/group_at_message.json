@@ -1,0 +1,18 @@
+{
+  "id": "group-message-1",
+  "author": {
+    "id": "member-id",
+    "member_openid": "member-openid",
+    "member_role": "member",
+    "username": "tester",
+    "bot": false
+  },
+  "content": "ping",
+  "group_openid": "group-openid",
+  "message_type": 0,
+  "message_scene": {
+    "source": "default",
+    "ext": ["msg_idx=message-index-1", "auth_token=reply-token"]
+  },
+  "timestamp": "2026-08-25T12:00:00+08:00"
+}

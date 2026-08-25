@@ -1,0 +1,16 @@
+{
+  "id": "c2c-message-1",
+  "author": {
+    "id": "user-id",
+    "user_openid": "user-openid",
+    "username": "tester",
+    "bot": false
+  },
+  "content": "ping",
+  "message_type": 0,
+  "message_scene": {
+    "source": "default",
+    "ext": ["msg_idx=message-index-2"]
+  },
+  "timestamp": "2026-08-25T12:01:00+08:00"
+}
