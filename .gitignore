@@ -1,4 +1,5 @@
 config.yaml
+.napcat.local.env
 .env
 *.log
 bin/
