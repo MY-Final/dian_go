@@ -3,6 +3,7 @@ package votemute
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,9 @@ type testMessages struct {
 	sends   []qqbot.OutgoingMessage
 }
 
-func (m *testMessages) Send(context.Context, qqbot.Target, qqbot.OutgoingMessage) (*qqbot.SentMessage, error) {
+func (m *testMessages) Send(_ context.Context, _ qqbot.Target, message qqbot.OutgoingMessage) (*qqbot.SentMessage, error) {
+	// The test service keeps active notifications so button payloads can be exercised.
+	m.sends = append(m.sends, message)
 	return &qqbot.SentMessage{}, nil
 }
 func (m *testMessages) Reply(_ context.Context, _ qqbot.MessageEvent, message qqbot.OutgoingMessage) (*qqbot.SentMessage, error) {
@@ -36,8 +39,10 @@ func (m *testMessages) Reply(_ context.Context, _ qqbot.MessageEvent, message qq
 }
 
 type testGroups struct {
-	mutes   []muteCall
-	muteErr error
+	mutes     []muteCall
+	unmutes   []muteCall
+	muteErr   error
+	unmuteErr error
 }
 
 type muteCall struct {
@@ -49,7 +54,10 @@ func (g *testGroups) Mute(_ context.Context, groupID qqbot.GroupID, memberID qqb
 	g.mutes = append(g.mutes, muteCall{groupID: groupID, memberID: memberID})
 	return g.muteErr
 }
-func (g *testGroups) Unmute(context.Context, qqbot.GroupID, qqbot.MemberID) error { return nil }
+func (g *testGroups) Unmute(_ context.Context, groupID qqbot.GroupID, memberID qqbot.MemberID) error {
+	g.unmutes = append(g.unmutes, muteCall{groupID: groupID, memberID: memberID})
+	return g.unmuteErr
+}
 func (g *testGroups) GetMuteStatus(context.Context, qqbot.GroupID) (qqbot.MuteStatus, error) {
 	return qqbot.MuteStatus{}, nil
 }
@@ -109,6 +117,19 @@ func TestVoteMuteNeedsThreeUniqueYesVotesAndMutesOnce(t *testing.T) {
 	}
 	if len(groups.mutes) != 1 || groups.mutes[0].memberID != "target" {
 		t.Fatalf("mutes = %#v", groups.mutes)
+	}
+	if len(messages.sends) == 0 || messages.sends[len(messages.sends)-1].Keyboard == nil {
+		t.Fatalf("mute result did not contain unmute button: %#v", messages.sends)
+	}
+	button := messages.sends[len(messages.sends)-1].Keyboard.Content.Rows[0].Buttons[0]
+	if button.Action.Permission.Type != 1 || !strings.HasPrefix(button.Action.Data, "votemute:unmute:") {
+		t.Fatalf("unmute button = %#v", button)
+	}
+	if err := handler(context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "admin", ButtonData: button.Action.Data}, Interactions: &testInteractions{}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(groups.unmutes) != 1 || groups.unmutes[0].memberID != "target" {
+		t.Fatalf("unmutes = %#v", groups.unmutes)
 	}
 	if plugin == nil {
 		t.Fatal("plugin unexpectedly nil")
@@ -182,6 +203,12 @@ func TestVoteMuteUsesUnifiedMessageStreamForFullGroupMode(t *testing.T) {
 }
 
 func TestParseDuration(t *testing.T) {
+	if duration, err := parseDuration("投票禁言", "投票禁言", 10*time.Minute); err != nil || duration != 10*time.Minute {
+		t.Fatalf("default duration = %s, err = %v", duration, err)
+	}
+	if duration, err := parseDuration("投票禁言 10", "投票禁言", time.Minute); err != nil || duration != 10*time.Minute {
+		t.Fatalf("numeric duration = %s, err = %v", duration, err)
+	}
 	if duration, err := parseDuration("投票禁言 1d", "投票禁言", time.Minute); err != nil || duration != 24*time.Hour {
 		t.Fatalf("duration = %s, err = %v", duration, err)
 	}
