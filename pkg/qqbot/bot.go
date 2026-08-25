@@ -280,9 +280,12 @@ func (b *Bot) normalize(payload wire.Payload) (Event, string, error) {
 		value := InteractionEvent{ID: event.ID, Type: rawValue.Type, Scene: rawValue.Scene, ChatType: rawValue.ChatType, GroupID: rawValue.GroupID, MemberID: rawValue.MemberID, UserID: rawValue.UserID, Timestamp: rawValue.Timestamp, ButtonID: rawValue.ButtonID, ButtonData: rawValue.ButtonData}
 		event.Data = value
 		if value.GroupID != "" {
-			return event, "group:" + value.GroupID, nil
+			// Interaction callbacks have a much shorter acknowledgement window
+			// than ordinary events. Keep them serialized with each other while
+			// allowing a slow message handler to continue on the normal lane.
+			return event, "interaction:group:" + value.GroupID, nil
 		}
-		return event, "c2c:" + value.UserID, nil
+		return event, "interaction:c2c:" + value.UserID, nil
 	default:
 		var value any
 		if len(payload.D) > 0 {
