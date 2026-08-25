@@ -15,12 +15,13 @@ func main() {
 	configPath := qqbot.AddConfigFlags(flags)
 	flags.Parse(os.Args[1:])
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := slog.Default()
 	cfg, err := qqbot.LoadConfig(*configPath)
 	if err != nil {
 		logger.Error("load config failed", "error", err)
 		os.Exit(2)
 	}
+	logger = qqbot.NewLogger(cfg)
 
 	bot := qqbot.New(cfg, logger)
 	if err := bot.Register(pingpong.New()); err != nil {

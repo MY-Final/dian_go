@@ -38,6 +38,8 @@ type Config struct {
 	Shard       [2]int
 	MinBackoff  time.Duration
 	MaxBackoff  time.Duration
+	OnHeartbeat func()
+	OnReconnect func(error)
 }
 
 type Handler func(context.Context, wire.Payload) error
@@ -82,6 +84,9 @@ func (c *Client) Run(ctx context.Context) error {
 			backoff = c.cfg.MinBackoff
 		} else {
 			c.logger.Warn("gateway disconnected", "error", err)
+			if c.cfg.OnReconnect != nil {
+				c.cfg.OnReconnect(err)
+			}
 		}
 		if errors.Is(err, ErrInvalidSession) {
 			c.clearSession()
@@ -107,6 +112,7 @@ func (c *Client) connectOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	c.logger.Info("gateway connected")
 	c.mu.Lock()
 	c.conn = conn
 	c.mu.Unlock()
@@ -135,6 +141,7 @@ func (c *Client) connectOnce(ctx context.Context) error {
 	if helloData.HeartbeatInterval <= 0 {
 		return errors.New("gateway returned invalid heartbeat interval")
 	}
+	c.logger.Info("gateway hello received", "heartbeat_interval_ms", helloData.HeartbeatInterval)
 
 	c.mu.RLock()
 	sessionID, seq := c.sessionID, c.seq
@@ -145,10 +152,12 @@ func (c *Client) connectOnce(ctx context.Context) error {
 		return err
 	}
 	if c.resuming {
+		c.logger.Info("gateway resuming session")
 		if err := c.write(ctx, wire.Payload{Op: OpResume, D: mustJSON(wire.ResumeData{Token: token, SessionID: sessionID, Seq: seq})}); err != nil {
 			return err
 		}
 	} else {
+		c.logger.Info("gateway identifying")
 		identify := wire.IdentifyData{Token: "QQBot " + token, Intents: c.cfg.Intents, Shard: c.cfg.Shard, Properties: map[string]string{"$os": "linux", "$browser": "dian_go", "$device": "dian_go"}}
 		if err := c.write(ctx, wire.Payload{Op: OpIdentify, D: mustJSON(identify)}); err != nil {
 			return err
@@ -200,6 +209,9 @@ func (c *Client) heartbeat(ctx context.Context, interval time.Duration) {
 			if err := c.write(ctx, wire.Payload{Op: OpHeartbeat, D: mustJSON(seq)}); err != nil {
 				c.logger.Warn("gateway heartbeat failed", "error", err)
 				return
+			}
+			if c.cfg.OnHeartbeat != nil {
+				c.cfg.OnHeartbeat()
 			}
 		}
 	}

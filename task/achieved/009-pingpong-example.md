@@ -8,3 +8,10 @@ Implement the first registered plugin/example that replies `pong` to normalized 
 - Exact normalized text `ping` replies with `pong` through `MessageService.Reply`.
 - The same handler works for group and C2C conversations.
 - Plugin and local end-to-end tests pass.
+
+## Result
+
+- Added compile-time pingpong plugin registration in `cmd/qqbot`.
+- Exact `ping` messages reply with `pong` through the unified reply service.
+- Added plugin unit test and local HTTP/WebSocket end-to-end test.
+- Verified with `go test ./...`.

@@ -137,7 +137,12 @@ func (b *Bot) Run(ctx context.Context) error {
 		}
 		gatewayURL = response.URL
 	}
-	b.gateway = gateway.New(gateway.Config{URL: gatewayURL, TokenSource: tokenManager.Token, Intents: intents, MinBackoff: b.cfg.Reconnect.MinDelay.Duration(), MaxBackoff: b.cfg.Reconnect.MaxDelay.Duration()}, b.handlePayload, b.logger)
+	b.gateway = gateway.New(gateway.Config{
+		URL: gatewayURL, TokenSource: tokenManager.Token, Intents: intents,
+		MinBackoff: b.cfg.Reconnect.MinDelay.Duration(), MaxBackoff: b.cfg.Reconnect.MaxDelay.Duration(),
+		OnHeartbeat: func() { b.setHealth(func(h *Health) { h.LastHeartbeat = time.Now() }) },
+		OnReconnect: func(error) { b.setHealth(func(h *Health) { h.Reconnects++ }) },
+	}, b.handlePayload, b.logger)
 	b.setHealth(func(h *Health) { h.Connected = true })
 	err := b.gateway.Run(ctx)
 	b.setHealth(func(h *Health) { h.Connected = false; h.Ready = false })
