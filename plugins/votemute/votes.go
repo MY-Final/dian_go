@@ -48,6 +48,13 @@ func (p *Plugin) handleVoteAction(ctx context.Context, eventContext *qqbot.Conte
 	if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
 		return err
 	}
+	p.runAsync(eventContext, func(workContext context.Context) error {
+		return p.applyVoteResult(workContext, key, snapshot, completed, config)
+	})
+	return nil
+}
+
+func (p *Plugin) applyVoteResult(ctx context.Context, key string, snapshot vote, completed bool, config Config) error {
 	if completed {
 		if err := p.groups.Mute(ctx, snapshot.groupID, snapshot.targetID, time.Now().Add(snapshot.duration)); err != nil {
 			p.mu.Lock()

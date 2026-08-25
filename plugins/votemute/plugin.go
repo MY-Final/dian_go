@@ -15,6 +15,7 @@ type Plugin struct {
 	votes    map[string]*vote
 	messages qqbot.MessageService
 	groups   qqbot.GroupService
+	asyncWG  sync.WaitGroup
 }
 
 func New() *Plugin {
@@ -43,7 +44,34 @@ func (p *Plugin) Setup(ctx qqbot.PluginContext) error {
 	return nil
 }
 
-func (p *Plugin) Close(context.Context) error { return nil }
+func (p *Plugin) Close(context.Context) error {
+	p.asyncWG.Wait()
+	return nil
+}
+
+func (p *Plugin) runAsync(eventContext *qqbot.Context, work func(context.Context) error) {
+	if eventContext == nil {
+		return
+	}
+	timeout := eventContext.Timeout
+	if timeout <= 0 {
+		timeout = defaultAsyncTimeout
+	}
+	logger := eventContext.Logger
+	p.asyncWG.Add(1)
+	go func() {
+		defer p.asyncWG.Done()
+		workContext, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		if err := work(workContext); err != nil && logger != nil {
+			logger.Error("votemute background action failed", "plugin", p.Name(), "error", err)
+		}
+	}()
+}
+
+func (p *Plugin) waitAsync() {
+	p.asyncWG.Wait()
+}
 
 func (p *Plugin) nextID() string {
 	return uintString(atomic.AddUint64(&p.sequence, 1))

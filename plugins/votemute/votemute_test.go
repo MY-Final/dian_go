@@ -117,19 +117,36 @@ func TestVoteMuteNeedsThreeUniqueYesVotesAndMutesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	plugin.waitAsync()
 	if len(groups.mutes) != 1 || groups.mutes[0].memberID != "target" {
 		t.Fatalf("mutes = %#v", groups.mutes)
 	}
-	if len(messages.sends) == 0 || messages.sends[len(messages.sends)-1].Keyboard == nil {
+	if len(messages.sends) == 0 {
 		t.Fatalf("mute result did not contain unmute button: %#v", messages.sends)
 	}
-	button := messages.sends[len(messages.sends)-1].Keyboard.Content.Rows[0].Buttons[0]
+	var button qqbot.KeyboardButton
+	found := false
+	for _, message := range messages.sends {
+		if message.Keyboard == nil || len(message.Keyboard.Content.Rows) == 0 || len(message.Keyboard.Content.Rows[0].Buttons) == 0 {
+			continue
+		}
+		candidate := message.Keyboard.Content.Rows[0].Buttons[0]
+		if candidate.Action.Permission.Type == 1 && strings.HasPrefix(candidate.Action.Data, "votemute:v1:unmute:") {
+			button = candidate
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("mute result did not contain unmute button: %#v", messages.sends)
+	}
 	if button.Action.Permission.Type != 1 || !strings.HasPrefix(button.Action.Data, "votemute:v1:unmute:") {
 		t.Fatalf("unmute button = %#v", button)
 	}
 	if err := handler(context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "admin", ButtonData: button.Action.Data}, Interactions: &testInteractions{}}); err != nil {
 		t.Fatal(err)
 	}
+	plugin.waitAsync()
 	if len(groups.unmutes) != 1 || groups.unmutes[0].memberID != "target" {
 		t.Fatalf("unmutes = %#v", groups.unmutes)
 	}
@@ -158,7 +175,7 @@ func TestVoteMuteRejectsProtectedTargetsAndDuplicateVotes(t *testing.T) {
 		})
 	}
 
-	_, registrar, messages, groups := newTestPlugin()
+	plugin, registrar, messages, groups := newTestPlugin()
 	invokeCommand(t, registrar, messages, "member", false)
 	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
 	responses := &testInteractions{}
@@ -166,12 +183,14 @@ func TestVoteMuteRejectsProtectedTargetsAndDuplicateVotes(t *testing.T) {
 	if err := registrar.handlers[qqbot.EventInteraction](context.Background(), interaction); err != nil {
 		t.Fatal(err)
 	}
+	plugin.waitAsync()
 	if err := registrar.handlers[qqbot.EventInteraction](context.Background(), interaction); err != nil {
 		t.Fatal(err)
 	}
 	if len(responses.codes) != 2 || responses.codes[1] != qqbot.InteractionDuplicate {
 		t.Fatalf("interaction responses = %#v", responses.codes)
 	}
+	plugin.waitAsync()
 }
 
 func TestVoteMuteReportsMuteFailure(t *testing.T) {
@@ -184,6 +203,7 @@ func TestVoteMuteReportsMuteFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	plugin.waitAsync()
 	if len(groups.mutes) != 1 {
 		t.Fatalf("mutes = %#v", groups.mutes)
 	}

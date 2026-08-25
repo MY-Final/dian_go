@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"dian_go/pkg/qqbot"
 )
@@ -49,7 +50,7 @@ func TestPanelAndMuteListViews(t *testing.T) {
 }
 
 func TestActiveVoteCancelIsAdminOnlyAndGroupScoped(t *testing.T) {
-	_, registrar, messages, _ := newTestPlugin()
+	plugin, registrar, messages, _ := newTestPlugin()
 	invokeCommand(t, registrar, messages, "member", false)
 	messages.replies = nil
 	view := commandContext(messages, "", false)
@@ -82,9 +83,61 @@ func TestActiveVoteCancelIsAdminOnlyAndGroupScoped(t *testing.T) {
 	if err := handler(context.Background(), &qqbot.Context{Messages: messages, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "admin", ButtonData: cancelData}, Interactions: response}); err != nil {
 		t.Fatal(err)
 	}
+	plugin.waitAsync()
 	if response.codes[0] != qqbot.InteractionOK || len(messages.sends) == 0 || !strings.Contains(messages.sends[len(messages.sends)-1].Text, "取消") {
 		t.Fatalf("cancel result response=%#v sends=%#v", response.codes, messages.sends)
 	}
+}
+
+type delayedMessages struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (m *delayedMessages) Send(ctx context.Context, _ qqbot.Target, _ qqbot.OutgoingMessage) (*qqbot.SentMessage, error) {
+	close(m.started)
+	select {
+	case <-m.release:
+		return &qqbot.SentMessage{}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (m *delayedMessages) Reply(context.Context, qqbot.MessageEvent, qqbot.OutgoingMessage) (*qqbot.SentMessage, error) {
+	return &qqbot.SentMessage{}, nil
+}
+
+func TestInteractionAcknowledgesBeforeFollowUpSend(t *testing.T) {
+	plugin := New()
+	registrar := &testRegistrar{}
+	messages := &delayedMessages{started: make(chan struct{}), release: make(chan struct{})}
+	if err := plugin.Setup(qqbot.PluginContext{Events: registrar, Messages: messages, Groups: &testGroups{}}); err != nil {
+		t.Fatal(err)
+	}
+	responses := &testInteractions{}
+	started := time.Now()
+	err := registrar.handlers[qqbot.EventInteraction](context.Background(), &qqbot.Context{
+		Interaction:  &qqbot.InteractionEvent{Type: 11, GroupID: "group", ButtonData: action("menu")},
+		Interactions: responses,
+		Timeout:      time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(responses.codes) != 1 || responses.codes[0] != qqbot.InteractionOK {
+		t.Fatalf("acknowledgement = %#v", responses.codes)
+	}
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("interaction handler waited %s for follow-up send", elapsed)
+	}
+	select {
+	case <-messages.started:
+	case <-time.After(time.Second):
+		t.Fatal("follow-up send did not start")
+	}
+	close(messages.release)
+	plugin.waitAsync()
 }
 
 func TestMuteListAPIErrorIsReported(t *testing.T) {

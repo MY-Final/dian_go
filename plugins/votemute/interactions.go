@@ -33,12 +33,20 @@ func (p *Plugin) handleInteraction(ctx context.Context, eventContext *qqbot.Cont
 		if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
 			return err
 		}
-		return p.sendGroup(ctx, qqbot.GroupID(interaction.GroupID), p.activeVotesMessage(interaction.GroupID))
+		groupID := qqbot.GroupID(interaction.GroupID)
+		p.runAsync(eventContext, func(workContext context.Context) error {
+			return p.sendGroup(workContext, groupID, p.activeVotesMessage(string(groupID)))
+		})
+		return nil
 	case "start":
 		if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
 			return err
 		}
-		return p.sendGroup(ctx, qqbot.GroupID(interaction.GroupID), qqbot.Text("请发送：投票禁言 @成员 [分钟]；不填时长默认 10 分钟。"))
+		groupID := qqbot.GroupID(interaction.GroupID)
+		p.runAsync(eventContext, func(workContext context.Context) error {
+			return p.sendGroup(workContext, groupID, qqbot.Text("请发送：投票禁言 @成员 [分钟]；不填时长默认 10 分钟。"))
+		})
+		return nil
 	case "mutes":
 		return p.handleMuteListAction(ctx, eventContext, args)
 	default:
@@ -65,14 +73,22 @@ func (p *Plugin) handleCancelAction(ctx context.Context, eventContext *qqbot.Con
 	if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
 		return err
 	}
-	return p.sendStatus(ctx, qqbot.GroupID(interaction.GroupID), "已取消这项禁言投票。")
+	groupID := qqbot.GroupID(interaction.GroupID)
+	p.runAsync(eventContext, func(workContext context.Context) error {
+		return p.sendStatus(workContext, groupID, "已取消这项禁言投票。")
+	})
+	return nil
 }
 
 func (p *Plugin) respondAndSend(ctx context.Context, eventContext *qqbot.Context, message qqbot.OutgoingMessage) error {
 	if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
 		return err
 	}
-	return p.sendGroup(ctx, qqbot.GroupID(eventContext.Interaction.GroupID), message)
+	groupID := qqbot.GroupID(eventContext.Interaction.GroupID)
+	p.runAsync(eventContext, func(workContext context.Context) error {
+		return p.sendGroup(workContext, groupID, message)
+	})
+	return nil
 }
 
 func (p *Plugin) handleMuteListAction(ctx context.Context, eventContext *qqbot.Context, args []string) error {
@@ -90,7 +106,11 @@ func (p *Plugin) handleMuteListAction(ctx context.Context, eventContext *qqbot.C
 	if err := eventContext.Respond(ctx, qqbot.InteractionOK); err != nil {
 		return err
 	}
-	return p.sendMuteList(ctx, qqbot.GroupID(eventContext.Interaction.GroupID), page)
+	groupID := qqbot.GroupID(eventContext.Interaction.GroupID)
+	p.runAsync(eventContext, func(workContext context.Context) error {
+		return p.sendMuteList(workContext, groupID, page)
+	})
+	return nil
 }
 
 func (p *Plugin) handleUnmute(ctx context.Context, eventContext *qqbot.Context, args []string) error {
@@ -105,10 +125,14 @@ func (p *Plugin) handleUnmute(ctx context.Context, eventContext *qqbot.Context, 
 		return err
 	}
 	groupID := qqbot.GroupID(eventContext.Interaction.GroupID)
-	if err := p.groups.Unmute(ctx, groupID, qqbot.MemberID(memberID)); err != nil {
-		return p.sendStatus(ctx, groupID, "解除禁言失败："+err.Error())
-	}
-	return p.sendGroup(ctx, groupID, qqbot.OutgoingMessage{Text: "已解除禁言。", Keyboard: keyboard([]qqbot.KeyboardButton{button("禁言列表", "禁言列表", pageAction("mutes", 0), 2), button("返回面板", "返回面板", action("menu"), 2)})})
+	targetID := qqbot.MemberID(memberID)
+	p.runAsync(eventContext, func(workContext context.Context) error {
+		if err := p.groups.Unmute(workContext, groupID, targetID); err != nil {
+			return p.sendStatus(workContext, groupID, "解除禁言失败："+err.Error())
+		}
+		return p.sendGroup(workContext, groupID, qqbot.OutgoingMessage{Text: "已解除禁言。", Keyboard: keyboard([]qqbot.KeyboardButton{button("禁言列表", "禁言列表", pageAction("mutes", 0), 2), button("返回面板", "返回面板", action("menu"), 2)})})
+	})
+	return nil
 }
 
 func encodeActionPage(value int) string { return strconv.Itoa(value) }

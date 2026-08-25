@@ -10,6 +10,7 @@ const (
 	defaultThreshold    = 3
 	defaultVoteWindow   = 5 * time.Minute
 	defaultMuteDuration = 10 * time.Minute
+	defaultAsyncTimeout = 30 * time.Second
 	maxMuteDuration     = 30 * 24 * time.Hour
 )
 
