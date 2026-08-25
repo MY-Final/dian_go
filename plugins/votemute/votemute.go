@@ -65,7 +65,7 @@ func (p *Plugin) Setup(ctx qqbot.PluginContext) error {
 	}
 	p.mu.Unlock()
 
-	ctx.Events.On(qqbot.EventGroupAtMessage, p.handleCommand)
+	ctx.Events.OnMessage(p.handleCommand)
 	ctx.Events.On(qqbot.EventInteraction, p.handleInteraction)
 	return nil
 }

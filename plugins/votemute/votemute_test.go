@@ -10,7 +10,8 @@ import (
 )
 
 type testRegistrar struct {
-	handlers map[qqbot.EventType]qqbot.EventHandler
+	handlers       map[qqbot.EventType]qqbot.EventHandler
+	messageHandler qqbot.EventHandler
 }
 
 func (r *testRegistrar) On(eventType qqbot.EventType, handler qqbot.EventHandler) {
@@ -19,7 +20,7 @@ func (r *testRegistrar) On(eventType qqbot.EventType, handler qqbot.EventHandler
 	}
 	r.handlers[eventType] = handler
 }
-func (r *testRegistrar) OnMessage(qqbot.EventHandler) {}
+func (r *testRegistrar) OnMessage(handler qqbot.EventHandler) { r.messageHandler = handler }
 
 type testMessages struct {
 	replies []qqbot.OutgoingMessage
@@ -82,11 +83,19 @@ func commandContext(messages *testMessages, role string, bot bool) *qqbot.Contex
 	}}
 }
 
-func TestVoteMuteNeedsThreeUniqueYesVotesAndMutesOnce(t *testing.T) {
-	plugin, registrar, messages, groups := newTestPlugin()
-	if err := registrar.handlers[qqbot.EventGroupAtMessage](context.Background(), commandContext(messages, "member", false)); err != nil {
+func invokeCommand(t *testing.T, registrar *testRegistrar, messages *testMessages, role string, bot bool) {
+	t.Helper()
+	if registrar.messageHandler == nil {
+		t.Fatal("message handler was not registered")
+	}
+	if err := registrar.messageHandler(context.Background(), commandContext(messages, role, bot)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestVoteMuteNeedsThreeUniqueYesVotesAndMutesOnce(t *testing.T) {
+	plugin, registrar, messages, groups := newTestPlugin()
+	invokeCommand(t, registrar, messages, "member", false)
 	if len(messages.replies) != 1 || messages.replies[0].Keyboard == nil {
 		t.Fatalf("vote message = %#v", messages.replies)
 	}
@@ -119,9 +128,7 @@ func TestVoteMuteRejectsProtectedTargetsAndDuplicateVotes(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, registrar, messages, _ := newTestPlugin()
-			if err := registrar.handlers[qqbot.EventGroupAtMessage](context.Background(), commandContext(messages, test.role, test.bot)); err != nil {
-				t.Fatal(err)
-			}
+			invokeCommand(t, registrar, messages, test.role, test.bot)
 			if len(messages.replies) != 1 || messages.replies[0].Keyboard != nil {
 				t.Fatalf("protected target message = %#v", messages.replies)
 			}
@@ -129,9 +136,7 @@ func TestVoteMuteRejectsProtectedTargetsAndDuplicateVotes(t *testing.T) {
 	}
 
 	_, registrar, messages, groups := newTestPlugin()
-	if err := registrar.handlers[qqbot.EventGroupAtMessage](context.Background(), commandContext(messages, "member", false)); err != nil {
-		t.Fatal(err)
-	}
+	invokeCommand(t, registrar, messages, "member", false)
 	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
 	responses := &testInteractions{}
 	interaction := &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: "voter-2", ButtonData: data}, Interactions: responses}
@@ -149,9 +154,7 @@ func TestVoteMuteRejectsProtectedTargetsAndDuplicateVotes(t *testing.T) {
 func TestVoteMuteReportsMuteFailure(t *testing.T) {
 	_, registrar, messages, groups := newTestPlugin()
 	groups.muteErr = errors.New("permission denied")
-	if err := registrar.handlers[qqbot.EventGroupAtMessage](context.Background(), commandContext(messages, "member", false)); err != nil {
-		t.Fatal(err)
-	}
+	invokeCommand(t, registrar, messages, "member", false)
 	data := messages.replies[0].Keyboard.Content.Rows[0].Buttons[0].Action.Data
 	for _, member := range []string{"voter-2", "voter-3"} {
 		if err := registrar.handlers[qqbot.EventInteraction](context.Background(), &qqbot.Context{Messages: messages, Groups: groups, Interaction: &qqbot.InteractionEvent{Type: 11, GroupID: "group", MemberID: member, ButtonData: data}, Interactions: &testInteractions{}}); err != nil {
@@ -160,6 +163,21 @@ func TestVoteMuteReportsMuteFailure(t *testing.T) {
 	}
 	if len(groups.mutes) != 1 {
 		t.Fatalf("mutes = %#v", groups.mutes)
+	}
+}
+
+func TestVoteMuteUsesUnifiedMessageStreamForFullGroupMode(t *testing.T) {
+	_, registrar, messages, _ := newTestPlugin()
+	if registrar.messageHandler == nil {
+		t.Fatal("message handler was not registered")
+	}
+	message := commandContext(messages, "member", false)
+	message.Event.Type = qqbot.EventGroupMessage
+	if err := registrar.messageHandler(context.Background(), message); err != nil {
+		t.Fatal(err)
+	}
+	if len(messages.replies) != 1 || messages.replies[0].Keyboard == nil {
+		t.Fatalf("full group message did not create vote: %#v", messages.replies)
 	}
 }
 
